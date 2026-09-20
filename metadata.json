@@ -1,0 +1,6 @@
+{
+  "name": "Flor de Margarida Pratas",
+  "description": "Sistema de controle de estoque individual e vendas de joias em prata com acompanhamento de parcelas, reservas e auditoria.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

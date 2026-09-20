@@ -1,0 +1,1378 @@
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import {
+  Piece,
+  Customer,
+  Sale,
+  Reservation,
+  User,
+  AuditLog,
+  StoreSettings,
+  PieceStatus,
+  Installment,
+  SalesChannel,
+  PaymentMethod,
+  SaleType,
+} from '../types';
+import {
+  INITIAL_CATEGORIES,
+  INITIAL_USERS,
+  INITIAL_CUSTOMERS,
+  INITIAL_PIECES,
+  INITIAL_SALES,
+  INITIAL_RESERVATIONS,
+  INITIAL_AUDIT_LOGS,
+  INITIAL_STORE_SETTINGS,
+} from '../data/initialData';
+import {
+  getCurrentDateBR,
+  getCurrentDateTimeBR,
+  isDateOverdue,
+} from '../utils/formatters';
+
+interface AppContextType {
+  currentUser: User | null;
+  users: User[];
+  login: (emailOrUser: string, senha: string) => { success: boolean; message?: string };
+  logout: () => void;
+  recoverPassword: (email: string) => { success: boolean; message: string };
+  toggleUserActive: (userId: string) => void;
+  resetUserPassword: (userId: string, novaSenha: string) => void;
+
+  // Peças e Estoque
+  pieces: Piece[];
+  categories: string[];
+  addCategory: (name: string) => boolean;
+  removeCategory: (name: string) => void;
+  addPiece: (piece: Omit<Piece, 'id' | 'codigoInterno' | 'historico'>) => Piece;
+  addBatchPieces: (
+    basePiece: Omit<Piece, 'id' | 'codigoInterno' | 'historico' | 'tamanho'>,
+    variations: { tamanho: string; precoVenda?: number; custoAquisicao?: number }[]
+  ) => Piece[];
+  updatePiece: (id: string, updates: Partial<Piece>) => void;
+  deleteOrInactivatePiece: (id: string, reason?: string) => void;
+
+  // Clientes
+  customers: Customer[];
+  addCustomer: (customer: Omit<Customer, 'id' | 'dataCadastro'>) => Customer;
+  updateCustomer: (id: string, updates: Partial<Customer>) => void;
+
+  // Vendas
+  sales: Sale[];
+  createSale: (saleData: {
+    clienteId?: string;
+    clienteNome?: string;
+    clienteWhatsapp?: string;
+    canalVenda: SalesChannel;
+    tipoVenda: SaleType;
+    pecasSelecionadas: Piece[];
+    desconto: number;
+    formaPagamento: PaymentMethod;
+    observacoes?: string;
+    // À vista
+    dataPagamento?: string;
+    // Parcelada
+    numeroParcelas?: number;
+    valorEntrada?: number;
+    primeiroVencimento?: string;
+    intervaloDias?: number;
+  }) => { success: boolean; message: string; sale?: Sale };
+  cancelSale: (saleId: string, motivo: string) => { success: boolean; message: string };
+  returnPieces: (
+    saleId: string,
+    pecasDevolvidas: { pecaId: string; motivo: string; novoStatus: PieceStatus }[]
+  ) => { success: boolean; message: string };
+  returnPieceFromSale: (
+    saleId: string,
+    pecaId: string,
+    motivo: string,
+    novoStatus: PieceStatus
+  ) => { success: boolean; message: string };
+
+  // Parcelas
+  payInstallment: (
+    vendaId: string,
+    parcelaId: string,
+    valorPago: number,
+    dataPagamento: string,
+    formaPagamento?: PaymentMethod,
+    observacoes?: string
+  ) => void;
+  cancelInstallment: (vendaId: string, parcelaId: string, motivo: string) => void;
+  updateInstallment: (
+    vendaId: string,
+    parcelaId: string,
+    updates: Partial<Installment>
+  ) => void;
+
+  // Reservas
+  reservations: Reservation[];
+  createReservation: (
+    pecaIdOrOptions:
+      | string
+      | {
+          pecaId: string;
+          clienteId: string;
+          canalOrigem?: 'Instagram' | 'WhatsApp' | 'Presencial';
+          dataLimite?: string;
+          dataExpiracao?: string;
+          observacoes?: string;
+          observacao?: string;
+        },
+    clienteId?: string,
+    dataExpiracao?: string,
+    observacao?: string
+  ) => { success: boolean; message: string };
+  cancelReservation: (reservationId: string, motivo: string) => void;
+  convertReservationToSale: (reservationId: string) => Piece | null;
+
+  // Usuários
+  addUser: (userData: Omit<User, 'id'>) => void;
+  updateUserStatus: (userId: string, active: boolean) => void;
+  updateUserPassword: (userId: string, novaSenha: string) => void;
+
+  // Auditoria
+  auditLogs: AuditLog[];
+  addAuditLog: (
+    acao: AuditLog['acao'],
+    registroAfetado: string,
+    valoresAnteriores?: string,
+    valoresNovos?: string,
+    observacao?: string
+  ) => void;
+
+  // Configurações & Backup
+  storeSettings: StoreSettings;
+  updateStoreSettings: (newSettings: Partial<StoreSettings>) => void;
+  resetToDemoData: () => void;
+  resetToInitialData: () => void;
+  exportBackupJSON: () => string;
+  exportSystemBackup: () => void;
+  importBackupJSON: (jsonStr: string) => { success: boolean; message: string };
+  importSystemBackup: (jsonStr: string) => { success: boolean; message: string };
+}
+
+const AppContext = createContext<AppContextType | undefined>(undefined);
+
+const STORAGE_KEYS = {
+  CURRENT_USER: 'fmp_current_user',
+  USERS: 'fmp_users',
+  PIECES: 'fmp_pieces',
+  CATEGORIES: 'fmp_categories',
+  CUSTOMERS: 'fmp_customers',
+  SALES: 'fmp_sales',
+  RESERVATIONS: 'fmp_reservations',
+  AUDIT_LOGS: 'fmp_audit_logs',
+  SETTINGS: 'fmp_settings',
+};
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Usuário Atual
+  const [currentUser, setCurrentUser] = useState<User | null>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
+    return saved ? JSON.parse(saved) : null;
+  });
+
+  // Lista de Usuários
+  const [users, setUsers] = useState<User[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.USERS);
+    return saved ? JSON.parse(saved) : INITIAL_USERS;
+  });
+
+  // Peças
+  const [pieces, setPieces] = useState<Piece[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.PIECES);
+    return saved ? JSON.parse(saved) : INITIAL_PIECES;
+  });
+
+  // Categorias
+  const [categories, setCategories] = useState<string[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.CATEGORIES);
+    return saved ? JSON.parse(saved) : INITIAL_CATEGORIES;
+  });
+
+  // Clientes
+  const [customers, setCustomers] = useState<Customer[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.CUSTOMERS);
+    return saved ? JSON.parse(saved) : INITIAL_CUSTOMERS;
+  });
+
+  // Vendas
+  const [sales, setSales] = useState<Sale[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.SALES);
+    return saved ? JSON.parse(saved) : INITIAL_SALES;
+  });
+
+  // Reservas
+  const [reservations, setReservations] = useState<Reservation[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.RESERVATIONS);
+    return saved ? JSON.parse(saved) : INITIAL_RESERVATIONS;
+  });
+
+  // Logs de Auditoria
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.AUDIT_LOGS);
+    return saved ? JSON.parse(saved) : INITIAL_AUDIT_LOGS;
+  });
+
+  // Configurações
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+    return saved ? JSON.parse(saved) : INITIAL_STORE_SETTINGS;
+  });
+
+  // Sincronização com LocalStorage
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
+  }, [currentUser]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+  }, [users]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.PIECES, JSON.stringify(pieces));
+  }, [pieces]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(categories));
+  }, [categories]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(customers));
+  }, [customers]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(sales));
+  }, [sales]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(reservations));
+  }, [reservations]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(auditLogs));
+  }, [auditLogs]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(storeSettings));
+  }, [storeSettings]);
+
+  // Auditoria Helper
+  const addAuditLog = (
+    acao: AuditLog['acao'],
+    registroAfetado: string,
+    valoresAnteriores?: string,
+    valoresNovos?: string,
+    observacao?: string
+  ) => {
+    const newLog: AuditLog = {
+      id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      dataHora: getCurrentDateTimeBR(),
+      usuario: currentUser ? currentUser.nome : 'Sistema',
+      acao,
+      registroAfetado,
+      valoresAnteriores,
+      valoresNovos,
+      observacao,
+    };
+    setAuditLogs((prev) => [newLog, ...prev]);
+  };
+
+  // Gerador de código sequencial para peças FMP-0001, FMP-0002...
+  const getNextPieceCode = (): string => {
+    let maxNum = 0;
+    for (const p of pieces) {
+      const match = p.codigoInterno.match(/FMP-(\d+)/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > maxNum) maxNum = num;
+      }
+    }
+    const nextNum = maxNum + 1;
+    return `FMP-${String(nextNum).padStart(4, '0')}`;
+  };
+
+  // Gerador de número de venda VND-2026-001
+  const getNextSaleNumber = (): string => {
+    const year = new Date().getFullYear();
+    let maxNum = 0;
+    for (const s of sales) {
+      const match = s.numeroVenda.match(/VND-\d{4}-(\d+)/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > maxNum) maxNum = num;
+      }
+    }
+    const nextNum = maxNum + 1;
+    return `VND-${year}-${String(nextNum).padStart(3, '0')}`;
+  };
+
+  // Autenticação
+  const login = (emailOrUser: string, senha: string) => {
+    const cleanInput = emailOrUser.trim().toLowerCase();
+    const user = users.find(
+      (u) =>
+        u.email.toLowerCase() === cleanInput ||
+        u.nome.toLowerCase() === cleanInput
+    );
+
+    if (!user) {
+      return { success: false, message: 'Usuário ou senha incorretos.' };
+    }
+
+    if (!user.ativo) {
+      return { success: false, message: 'Usuário inativo. Entre em contato com outro administrador.' };
+    }
+
+    if (user.senha !== senha) {
+      return { success: false, message: 'Usuário ou senha incorretos.' };
+    }
+
+    const updatedUser = {
+      ...user,
+      ultimoAcesso: getCurrentDateTimeBR(),
+    };
+
+    setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
+    setCurrentUser(updatedUser);
+
+    addAuditLog('Login', `Acesso do usuário ${user.nome}`, undefined, undefined, 'Login efetuado com sucesso.');
+
+    return { success: true };
+  };
+
+  const logout = () => {
+    if (currentUser) {
+      addAuditLog('Alteração de usuário', `Logout do usuário ${currentUser.nome}`, undefined, undefined, 'Sessão encerrada.');
+    }
+    setCurrentUser(null);
+  };
+
+  const recoverPassword = (email: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const user = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!user) {
+      return {
+        success: false,
+        message: 'E-mail não encontrado no cadastro de administradores.',
+      };
+    }
+    // Em ambiente local do negócio, reseta para a senha padrão segura temporária
+    const tempPass = 'pratas123';
+    setUsers((prev) =>
+      prev.map((u) => (u.id === user.id ? { ...u, senha: tempPass } : u))
+    );
+    addAuditLog(
+      'Alteração de usuário',
+      `Recuperação de senha solicitada para ${user.nome}`,
+      undefined,
+      'Senha resetada para senha temporária padrão',
+      `E-mail: ${user.email}`
+    );
+    return {
+      success: true,
+      message: `A senha de acesso foi temporariamente redefinida para: ${tempPass}. Recomendamos alterá-la na aba Usuários após o login.`,
+    };
+  };
+
+  const toggleUserActive = (userId: string) => {
+    if (currentUser && currentUser.id === userId) {
+      alert('Você não pode desativar seu próprio usuário logado.');
+      return;
+    }
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id === userId) {
+          const newStatus = !u.ativo;
+          addAuditLog(
+            'Alteração de usuário',
+            `Status do usuário ${u.nome}`,
+            u.ativo ? 'Ativo' : 'Inativo',
+            newStatus ? 'Ativo' : 'Inativo'
+          );
+          return { ...u, ativo: newStatus };
+        }
+        return u;
+      })
+    );
+  };
+
+  const resetUserPassword = (userId: string, novaSenha: string) => {
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id === userId) {
+          addAuditLog(
+            'Alteração de usuário',
+            `Senha alterada para o usuário ${u.nome}`,
+            undefined,
+            '***'
+          );
+          return { ...u, senha: novaSenha };
+        }
+        return u;
+      })
+    );
+  };
+
+  // Categorias
+  const addCategory = (name: string): boolean => {
+    const trimmed = name.trim();
+    if (!trimmed) return false;
+    if (categories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      return false;
+    }
+    setCategories((prev) => [...prev, trimmed]);
+    addAuditLog('Configuração alterada', `Nova categoria adicionada: ${trimmed}`);
+    return true;
+  };
+
+  const removeCategory = (name: string) => {
+    setCategories((prev) => prev.filter((c) => c !== name));
+    addAuditLog('Configuração alterada', `Categoria removida: ${name}`);
+  };
+
+  const addUser = (userData: Omit<User, 'id'>) => {
+    const newUser: User = {
+      id: 'usr_' + Date.now(),
+      ...userData,
+    };
+    setUsers((prev) => [...prev, newUser]);
+    addAuditLog('Alteração de usuário', `Novo administrador cadastrado: ${newUser.nome}`);
+  };
+
+  const updateUserStatus = (userId: string, active: boolean) => {
+    toggleUserActive(userId);
+  };
+
+  const updateUserPassword = (userId: string, novaSenha: string) => {
+    resetUserPassword(userId, novaSenha);
+  };
+
+  // Peças
+  const addPiece = (pieceData: Omit<Piece, 'id' | 'codigoInterno' | 'historico'>): Piece => {
+    const codigoInterno = getNextPieceCode();
+    const newPiece: Piece = {
+      ...pieceData,
+      id: 'peca_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      codigoInterno,
+      historico: [
+        {
+          id: 'hist_' + Date.now(),
+          data: getCurrentDateTimeBR(),
+          tipo: 'Cadastro',
+          descricao: 'Peça cadastrada no estoque.',
+          usuario: currentUser ? currentUser.nome : 'Sistema',
+          valorNovo: `R$ ${pieceData.precoVenda.toFixed(2)}`,
+        },
+      ],
+    };
+
+    setPieces((prev) => [newPiece, ...prev]);
+    addAuditLog(
+      'Cadastro de peça',
+      `${newPiece.codigoInterno} - ${newPiece.nome}`,
+      undefined,
+      `Preço: R$ ${newPiece.precoVenda.toFixed(2)} | Custo: R$ ${newPiece.custoAquisicao.toFixed(2)} | Status: ${newPiece.status}`
+    );
+    return newPiece;
+  };
+
+  // Cadastro de Modelo com Múltiplas Peças Individuais
+  const addBatchPieces = (
+    basePiece: Omit<Piece, 'id' | 'codigoInterno' | 'historico' | 'tamanho'>,
+    variations: { tamanho: string; precoVenda?: number; custoAquisicao?: number }[]
+  ): Piece[] => {
+    const created: Piece[] = [];
+    let currentPieces = [...pieces];
+
+    variations.forEach((v, index) => {
+      // Calcular próximo código
+      let maxNum = 0;
+      for (const p of currentPieces) {
+        const match = p.codigoInterno.match(/FMP-(\d+)/);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (num > maxNum) maxNum = num;
+        }
+      }
+      const nextCode = `FMP-${String(maxNum + 1).padStart(4, '0')}`;
+
+      const piece: Piece = {
+        ...basePiece,
+        id: 'peca_' + (Date.now() + index) + '_' + Math.random().toString(36).substring(2, 6),
+        codigoInterno: nextCode,
+        tamanho: v.tamanho,
+        precoVenda: v.precoVenda ?? basePiece.precoVenda,
+        custoAquisicao: v.custoAquisicao ?? basePiece.custoAquisicao,
+        historico: [
+          {
+            id: 'hist_' + (Date.now() + index),
+            data: getCurrentDateTimeBR(),
+            tipo: 'Cadastro',
+            descricao: `Peça individual criada a partir do modelo ${basePiece.nome} (${v.tamanho}).`,
+            usuario: currentUser ? currentUser.nome : 'Sistema',
+            valorNovo: `R$ ${(v.precoVenda ?? basePiece.precoVenda).toFixed(2)}`,
+          },
+        ],
+      };
+
+      created.push(piece);
+      currentPieces = [piece, ...currentPieces];
+    });
+
+    setPieces(currentPieces);
+    addAuditLog(
+      'Cadastro de peça',
+      `Lote do modelo: ${basePiece.nome}`,
+      undefined,
+      `${created.length} peças individuais geradas (${created.map((c) => `${c.codigoInterno} [${c.tamanho}]`).join(', ')})`
+    );
+    return created;
+  };
+
+  const updatePiece = (id: string, updates: Partial<Piece>) => {
+    setPieces((prev) =>
+      prev.map((p) => {
+        if (p.id !== id) return p;
+
+        const newHistory = [...p.historico];
+        const now = getCurrentDateTimeBR();
+        const user = currentUser ? currentUser.nome : 'Sistema';
+
+        // Detectar alteração de preço
+        if (updates.precoVenda !== undefined && updates.precoVenda !== p.precoVenda) {
+          newHistory.unshift({
+            id: 'hist_' + Date.now(),
+            data: now,
+            tipo: 'Alteração de Preço',
+            descricao: `Preço de venda alterado de R$ ${p.precoVenda.toFixed(2)} para R$ ${updates.precoVenda.toFixed(2)}.`,
+            usuario: user,
+            valorAnterior: p.precoVenda,
+            valorNovo: updates.precoVenda,
+          });
+          addAuditLog(
+            'Alteração de preço',
+            `${p.codigoInterno} - ${p.nome}`,
+            `R$ ${p.precoVenda.toFixed(2)}`,
+            `R$ ${updates.precoVenda.toFixed(2)}`
+          );
+        }
+
+        // Detectar alteração de status manual
+        if (updates.status !== undefined && updates.status !== p.status) {
+          newHistory.unshift({
+            id: 'hist_' + Date.now() + '_status',
+            data: now,
+            tipo: updates.status === 'Perdida ou avariada' ? 'Perda ou Avaria' : 'Edição',
+            descricao: `Status alterado de "${p.status}" para "${updates.status}".`,
+            usuario: user,
+            valorAnterior: p.status,
+            valorNovo: updates.status,
+          });
+          addAuditLog(
+            'Alteração de status',
+            `${p.codigoInterno} - ${p.nome}`,
+            p.status,
+            updates.status
+          );
+        }
+
+        return {
+          ...p,
+          ...updates,
+          historico: newHistory,
+        };
+      })
+    );
+  };
+
+  const deleteOrInactivatePiece = (id: string, reason?: string) => {
+    // Regra de negócio: peças não devem ser excluídas fisicamente para preservar histórico!
+    updatePiece(id, {
+      status: 'Inativa',
+      observacoes: reason ? `Inativada: ${reason}` : 'Peça inativada no sistema.',
+    });
+  };
+
+  // Clientes
+  const addCustomer = (customerData: Omit<Customer, 'id' | 'dataCadastro'>): Customer => {
+    const newCustomer: Customer = {
+      ...customerData,
+      id: 'cli_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      dataCadastro: getCurrentDateBR(),
+    };
+    setCustomers((prev) => [newCustomer, ...prev]);
+    addAuditLog('Cadastro de cliente', `${newCustomer.nomeCompleto} (${newCustomer.whatsapp})`);
+    return newCustomer;
+  };
+
+  const updateCustomer = (id: string, updates: Partial<Customer>) => {
+    setCustomers((prev) =>
+      prev.map((c) => {
+        if (c.id === id) {
+          addAuditLog('Cadastro de cliente', `Atualização cadastral de ${c.nomeCompleto}`);
+          return { ...c, ...updates };
+        }
+        return c;
+      })
+    );
+  };
+
+  // Vendas
+  const createSale = ({
+    clienteId,
+    clienteNome,
+    clienteWhatsapp,
+    canalVenda,
+    tipoVenda,
+    pecasSelecionadas,
+    desconto,
+    formaPagamento,
+    observacoes,
+    dataPagamento,
+    numeroParcelas = 1,
+    valorEntrada = 0,
+    primeiroVencimento,
+    intervaloDias = 30,
+  }: {
+    clienteId?: string;
+    clienteNome?: string;
+    clienteWhatsapp?: string;
+    canalVenda: SalesChannel;
+    tipoVenda: SaleType;
+    pecasSelecionadas: Piece[];
+    desconto: number;
+    formaPagamento: PaymentMethod;
+    observacoes?: string;
+    dataPagamento?: string;
+    numeroParcelas?: number;
+    valorEntrada?: number;
+    primeiroVencimento?: string;
+    intervaloDias?: number;
+  }) => {
+    if (pecasSelecionadas.length === 0) {
+      return { success: false, message: 'Nenhuma peça foi selecionada para a venda.' };
+    }
+
+    // Validar status das peças
+    const pecasIndisponiveis = pecasSelecionadas.filter((p) => {
+      const pieceCurrent = pieces.find((item) => item.id === p.id);
+      if (!pieceCurrent) return true;
+      // Permitida se for disponível OU se for reservada pelo mesmo cliente
+      if (pieceCurrent.status === 'Disponível') return false;
+      if (pieceCurrent.status === 'Reservada') {
+        const res = reservations.find(
+          (r) => r.pecaId === pieceCurrent.id && r.status === 'Ativa'
+        );
+        if (res && clienteId && res.clienteId === clienteId) {
+          return false; // É a reserva deste mesmo cliente
+        }
+      }
+      return true;
+    });
+
+    if (pecasIndisponiveis.length > 0) {
+      return {
+        success: false,
+        message: `As seguintes peças não estão disponíveis para venda: ${pecasIndisponiveis
+          .map((p) => `${p.codigoInterno} (${p.status})`)
+          .join(', ')}`,
+      };
+    }
+
+    const valorProdutos = pecasSelecionadas.reduce((acc, p) => acc + p.precoVenda, 0);
+    const valorFinal = Math.max(0, valorProdutos - desconto);
+    const numeroVenda = getNextSaleNumber();
+    const dataHora = getCurrentDateTimeBR();
+    const usuarioResponsavel = currentUser ? currentUser.nome : 'Administrador';
+
+    // Gerar parcelas se for parcelada
+    const parcelas: Installment[] = [];
+    if (tipoVenda === 'Parcelada' && numeroParcelas > 0) {
+      const valorRestante = valorFinal - (valorEntrada || 0);
+      const valorPorParcelaBase = valorRestante / (valorEntrada ? numeroParcelas - 1 : numeroParcelas);
+      
+      let parcelaIndex = 1;
+
+      // Parcela de entrada (se houver)
+      if (valorEntrada && valorEntrada > 0) {
+        parcelas.push({
+          id: `parc_${Date.now()}_entrada`,
+          vendaId: '',
+          numeroParcela: parcelaIndex++,
+          totalParcelas: numeroParcelas,
+          dataVencimento: getCurrentDateBR(),
+          valor: valorEntrada,
+          status: 'Paga',
+          dataPagamento: getCurrentDateBR(),
+          valorPago: valorEntrada,
+          formaPagamento,
+          observacoes: 'Entrada paga no ato da compra.',
+        });
+      }
+
+      // Próximas parcelas
+      const numParcelasRestantes = valorEntrada ? numeroParcelas - 1 : numeroParcelas;
+      const baseDate = primeiroVencimento
+        ? new Date(primeiroVencimento.includes('/') ? primeiroVencimento.split('/').reverse().join('-') : primeiroVencimento)
+        : new Date();
+
+      for (let i = 0; i < numParcelasRestantes; i++) {
+        const dueDate = new Date(baseDate);
+        if (!primeiroVencimento) {
+          dueDate.setDate(dueDate.getDate() + (i + 1) * intervaloDias);
+        } else {
+          dueDate.setDate(dueDate.getDate() + i * intervaloDias);
+        }
+
+        const d = String(dueDate.getDate()).padStart(2, '0');
+        const m = String(dueDate.getMonth() + 1).padStart(2, '0');
+        const y = dueDate.getFullYear();
+        const dateStr = `${d}/${m}/${y}`;
+
+        parcelas.push({
+          id: `parc_${Date.now()}_${i + 1}`,
+          vendaId: '',
+          numeroParcela: parcelaIndex++,
+          totalParcelas: numeroParcelas,
+          dataVencimento: dateStr,
+          valor: Number(valorPorParcelaBase.toFixed(2)),
+          status: 'Pendente',
+          observacoes: `Parcela referente à venda ${numeroVenda}.`,
+        });
+      }
+    }
+
+    const saleId = 'sale_' + Date.now();
+    parcelas.forEach((p) => {
+      p.vendaId = saleId;
+    });
+
+    const newSale: Sale = {
+      id: saleId,
+      numeroVenda,
+      dataHora,
+      clienteId,
+      clienteNome: clienteNome || 'Cliente não identificado',
+      clienteWhatsapp,
+      canalVenda,
+      tipoVenda,
+      itens: pecasSelecionadas.map((p) => ({
+        pecaId: p.id,
+        codigoInterno: p.codigoInterno,
+        nome: p.nome,
+        categoria: p.categoria,
+        tamanho: p.tamanho,
+        precoUnitario: p.precoVenda,
+        custoUnitario: p.custoAquisicao,
+        foto: p.fotoPrincipal,
+      })),
+      valorProdutos,
+      desconto,
+      valorFinal,
+      formaPagamento,
+      status: 'Concluída',
+      observacoes,
+      usuarioResponsavel,
+      dataPagamento: tipoVenda === 'À vista' ? dataPagamento || getCurrentDateBR() : undefined,
+      numeroParcelas: tipoVenda === 'Parcelada' ? numeroParcelas : undefined,
+      valorEntrada: tipoVenda === 'Parcelada' ? valorEntrada : undefined,
+      intervaloDias: tipoVenda === 'Parcelada' ? intervaloDias : undefined,
+      parcelas: tipoVenda === 'Parcelada' ? parcelas : undefined,
+    };
+
+    // 1. Atualizar status de cada peça para Vendida + histórico
+    setPieces((prev) =>
+      prev.map((p) => {
+        if (pecasSelecionadas.some((sel) => sel.id === p.id)) {
+          return {
+            ...p,
+            status: 'Vendida',
+            historico: [
+              {
+                id: 'hist_' + Date.now() + '_' + p.id,
+                data: dataHora,
+                tipo: 'Venda',
+                descricao: `Venda ${numeroVenda} (${canalVenda}) para ${newSale.clienteNome}.`,
+                usuario: usuarioResponsavel,
+                valorNovo: `R$ ${p.precoVenda.toFixed(2)}`,
+              },
+              ...p.historico,
+            ],
+          };
+        }
+        return p;
+      })
+    );
+
+    // 2. Se existia reserva para alguma das peças, marca a reserva como concluída em venda
+    setReservations((prev) =>
+      prev.map((r) => {
+        if (pecasSelecionadas.some((sel) => sel.id === r.pecaId) && r.status === 'Ativa') {
+          return { ...r, status: 'Concluída em Venda' };
+        }
+        return r;
+      })
+    );
+
+    // 3. Adicionar venda
+    setSales((prev) => [newSale, ...prev]);
+
+    // 4. Registrar auditoria
+    addAuditLog(
+      'Criação de venda',
+      `Venda ${numeroVenda} (${canalVenda})`,
+      undefined,
+      `Total: R$ ${valorFinal.toFixed(2)} | Cliente: ${newSale.clienteNome} | Peças: ${pecasSelecionadas.map((p) => p.codigoInterno).join(', ')}`,
+      observacoes
+    );
+
+    return { success: true, message: `Venda ${numeroVenda} registrada com sucesso!`, sale: newSale };
+  };
+
+  // Cancelamento de Venda
+  const cancelSale = (saleId: string, motivo: string) => {
+    const sale = sales.find((s) => s.id === saleId);
+    if (!sale) return { success: false, message: 'Venda não encontrada.' };
+    if (sale.status === 'Cancelada') {
+      return { success: false, message: 'Esta venda já está cancelada.' };
+    }
+
+    const now = getCurrentDateTimeBR();
+    const user = currentUser ? currentUser.nome : 'Administrador';
+
+    // 1. Atualizar status da venda para Cancelada e cancelar parcelas pendentes
+    setSales((prev) =>
+      prev.map((s) => {
+        if (s.id === saleId) {
+          const updatedParcelas = s.parcelas?.map((p) =>
+            p.status === 'Pendente' || p.status === 'Vencida'
+              ? { ...p, status: 'Cancelada' as const, observacoes: `Cancelada com a venda: ${motivo}` }
+              : p
+          );
+          return {
+            ...s,
+            status: 'Cancelada',
+            motivoCancelamento: motivo,
+            dataCancelamento: now,
+            usuarioCancelamento: user,
+            parcelas: updatedParcelas,
+          };
+        }
+        return s;
+      })
+    );
+
+    // 2. Retornar peças para "Disponível"
+    const pieceIds = sale.itens.map((i) => i.pecaId);
+    setPieces((prev) =>
+      prev.map((p) => {
+        if (pieceIds.includes(p.id)) {
+          return {
+            ...p,
+            status: 'Disponível',
+            historico: [
+              {
+                id: 'hist_' + Date.now() + '_' + p.id,
+                data: now,
+                tipo: 'Cancelamento de Venda',
+                descricao: `Venda ${sale.numeroVenda} cancelada. Motivo: ${motivo}. Peça retornada ao estoque disponível.`,
+                usuario: user,
+                valorAnterior: 'Vendida',
+                valorNovo: 'Disponível',
+              },
+              ...p.historico,
+            ],
+          };
+        }
+        return p;
+      })
+    );
+
+    // 3. Auditoria
+    addAuditLog(
+      'Cancelamento de venda',
+      `Venda ${sale.numeroVenda}`,
+      'Concluída',
+      'Cancelada',
+      `Motivo: ${motivo}. Peças retornadas ao estoque: ${sale.itens.map((i) => i.codigoInterno).join(', ')}`
+    );
+
+    return { success: true, message: `Venda ${sale.numeroVenda} cancelada com sucesso. Peças retornaram ao estoque disponível.` };
+  };
+
+  // Devolução Parcial ou Total de Peças
+  const returnPieces = (
+    saleId: string,
+    pecasDevolvidas: { pecaId: string; motivo: string; novoStatus: PieceStatus }[]
+  ) => {
+    const sale = sales.find((s) => s.id === saleId);
+    if (!sale) return { success: false, message: 'Venda não encontrada.' };
+
+    const now = getCurrentDateTimeBR();
+    const user = currentUser ? currentUser.nome : 'Administrador';
+
+    // 1. Atualizar status de cada peça devolvida
+    setPieces((prev) =>
+      prev.map((p) => {
+        const itemDev = pecasDevolvidas.find((d) => d.pecaId === p.id);
+        if (itemDev) {
+          return {
+            ...p,
+            status: itemDev.novoStatus,
+            historico: [
+              {
+                id: 'hist_' + Date.now() + '_' + p.id,
+                data: now,
+                tipo: 'Devolução',
+                descricao: `Devolução referente à venda ${sale.numeroVenda}. Motivo: ${itemDev.motivo}. Novo status: ${itemDev.novoStatus}.`,
+                usuario: user,
+                valorAnterior: p.status,
+                valorNovo: itemDev.novoStatus,
+              },
+              ...p.historico,
+            ],
+          };
+        }
+        return p;
+      })
+    );
+
+    // 2. Atualizar itens da venda e status da venda
+    setSales((prev) =>
+      prev.map((s) => {
+        if (s.id === saleId) {
+          const updatedItens = s.itens.map((item) => {
+            const dev = pecasDevolvidas.find((d) => d.pecaId === item.pecaId);
+            if (dev) {
+              return {
+                ...item,
+                devolvida: true,
+                motivoDevolucao: dev.motivo,
+                dataDevolucao: now,
+              };
+            }
+            return item;
+          });
+
+          const todasDevolvidas = updatedItens.every((i) => i.devolvida);
+          const novoStatusVenda = todasDevolvidas
+            ? ('Devolvida Totalmente' as const)
+            : ('Devolvida Parcialmente' as const);
+
+          return {
+            ...s,
+            itens: updatedItens,
+            status: novoStatusVenda,
+          };
+        }
+        return s;
+      })
+    );
+
+    // 3. Auditoria
+    addAuditLog(
+      'Devolução de peça',
+      `Venda ${sale.numeroVenda}`,
+      undefined,
+      `${pecasDevolvidas.length} peça(s) devolvida(s).`,
+      pecasDevolvidas.map((d) => `Peça ID ${d.pecaId}: ${d.motivo} -> ${d.novoStatus}`).join('; ')
+    );
+
+    return { success: true, message: 'Devolução registrada com sucesso e estoque atualizado.' };
+  };
+
+  const returnPieceFromSale = (
+    saleId: string,
+    pecaId: string,
+    motivo: string,
+    novoStatus: PieceStatus
+  ) => {
+    return returnPieces(saleId, [{ pecaId, motivo, novoStatus }]);
+  };
+
+  // Parcelas
+  const payInstallment = (
+    vendaId: string,
+    parcelaId: string,
+    valorPago: number,
+    dataPagamento: string,
+    formaPagamento?: PaymentMethod,
+    observacoes?: string
+  ) => {
+    setSales((prev) =>
+      prev.map((s) => {
+        if (s.id === vendaId && s.parcelas) {
+          const updatedParcelas = s.parcelas.map((p) => {
+            if (p.id === parcelaId) {
+              const isFullPayment = valorPago >= p.valor;
+              return {
+                ...p,
+                status: isFullPayment ? ('Paga' as const) : p.status,
+                valorPago: (p.valorPago || 0) + valorPago,
+                dataPagamento: dataPagamento || getCurrentDateBR(),
+                formaPagamento: formaPagamento || p.formaPagamento,
+                observacoes: observacoes
+                  ? `${p.observacoes ? p.observacoes + ' | ' : ''}${observacoes}`
+                  : p.observacoes,
+              };
+            }
+            return p;
+          });
+          return { ...s, parcelas: updatedParcelas };
+        }
+        return s;
+      })
+    );
+
+    addAuditLog(
+      'Registro de pagamento',
+      `Parcela de Venda ID: ${vendaId}`,
+      undefined,
+      `Valor pago: R$ ${valorPago.toFixed(2)} em ${dataPagamento}`,
+      observacoes
+    );
+  };
+
+  const cancelInstallment = (vendaId: string, parcelaId: string, motivo: string) => {
+    setSales((prev) =>
+      prev.map((s) => {
+        if (s.id === vendaId && s.parcelas) {
+          const updatedParcelas = s.parcelas.map((p) => {
+            if (p.id === parcelaId) {
+              return {
+                ...p,
+                status: 'Cancelada' as const,
+                observacoes: `${p.observacoes ? p.observacoes + ' | ' : ''}Cancelada: ${motivo}`,
+              };
+            }
+            return p;
+          });
+          return { ...s, parcelas: updatedParcelas };
+        }
+        return s;
+      })
+    );
+
+    addAuditLog(
+      'Alteração de parcela',
+      `Cancelamento de Parcela (Venda ${vendaId})`,
+      undefined,
+      'Status: Cancelada',
+      motivo
+    );
+  };
+
+  const updateInstallment = (
+    vendaId: string,
+    parcelaId: string,
+    updates: Partial<Installment>
+  ) => {
+    setSales((prev) =>
+      prev.map((s) => {
+        if (s.id === vendaId && s.parcelas) {
+          const updatedParcelas = s.parcelas.map((p) => {
+            if (p.id === parcelaId) {
+              return { ...p, ...updates };
+            }
+            return p;
+          });
+          return { ...s, parcelas: updatedParcelas };
+        }
+        return s;
+      })
+    );
+
+    addAuditLog(
+      'Alteração de parcela',
+      `Parcela atualizada (Venda ${vendaId})`,
+      undefined,
+      JSON.stringify(updates)
+    );
+  };
+
+  // Reservas
+  const createReservation = (
+    pecaIdOrOptions:
+      | string
+      | {
+          pecaId: string;
+          clienteId: string;
+          canalOrigem?: 'Instagram' | 'WhatsApp' | 'Presencial';
+          dataLimite?: string;
+          dataExpiracao?: string;
+          observacoes?: string;
+          observacao?: string;
+        },
+    clienteIdParam?: string,
+    dataExpiracaoParam?: string,
+    observacaoParam?: string
+  ) => {
+    let pId: string;
+    let cId: string;
+    let dExp: string | undefined;
+    let obs: string | undefined;
+    let canal: 'Instagram' | 'WhatsApp' | 'Presencial' = 'Instagram';
+
+    if (typeof pecaIdOrOptions === 'object') {
+      pId = pecaIdOrOptions.pecaId;
+      cId = pecaIdOrOptions.clienteId;
+      dExp = pecaIdOrOptions.dataLimite || pecaIdOrOptions.dataExpiracao;
+      obs = pecaIdOrOptions.observacoes || pecaIdOrOptions.observacao;
+      if (pecaIdOrOptions.canalOrigem) canal = pecaIdOrOptions.canalOrigem;
+    } else {
+      pId = pecaIdOrOptions;
+      cId = clienteIdParam || '';
+      dExp = dataExpiracaoParam;
+      obs = observacaoParam;
+    }
+
+    const piece = pieces.find((p) => p.id === pId);
+    if (!piece) return { success: false, message: 'Peça não encontrada.' };
+    if (piece.status !== 'Disponível') {
+      return { success: false, message: `Peça não está disponível para reserva (Status: ${piece.status}).` };
+    }
+
+    const customer = customers.find((c) => c.id === cId);
+    if (!customer) return { success: false, message: 'Cliente não encontrado.' };
+
+    const now = getCurrentDateTimeBR();
+    const user = currentUser ? currentUser.nome : 'Administrador';
+
+    const newReservation: Reservation = {
+      id: 'res_' + Date.now(),
+      pecaId: piece.id,
+      pecaCodigo: piece.codigoInterno,
+      pecaNome: piece.nome + (piece.tamanho ? ` - ${piece.tamanho}` : ''),
+      pecaFoto: piece.fotoPrincipal,
+      pecaPreco: piece.precoVenda,
+      clienteId: customer.id,
+      clienteNome: customer.nomeCompleto,
+      clienteWhatsapp: customer.whatsapp || customer.telefone,
+      canalOrigem: canal,
+      dataHoraReserva: now,
+      dataExpiracao: dExp,
+      dataLimite: dExp,
+      observacao: obs,
+      observacoes: obs,
+      usuarioResponsavel: user,
+      status: 'Ativa',
+    };
+
+    setReservations((prev) => [newReservation, ...prev]);
+
+    // Atualizar peça para Reservada
+    updatePiece(piece.id, {
+      status: 'Reservada',
+    });
+
+    addAuditLog(
+      'Reserva de peça',
+      `${piece.codigoInterno} (${piece.nome})`,
+      'Disponível',
+      `Reservada para ${customer.nomeCompleto}`,
+      `Expira em: ${dExp || 'Sem data definida'}`
+    );
+
+    return { success: true, message: `Peça ${piece.codigoInterno} reservada com sucesso para ${customer.nomeCompleto}.` };
+  };
+
+  const cancelReservation = (reservationId: string, motivo: string) => {
+    const res = reservations.find((r) => r.id === reservationId);
+    if (!res) return;
+
+    setReservations((prev) =>
+      prev.map((r) => (r.id === reservationId ? { ...r, status: 'Cancelada' as const } : r))
+    );
+
+    // Retorna peça para Disponível
+    updatePiece(res.pecaId, {
+      status: 'Disponível',
+    });
+
+    addAuditLog(
+      'Liberação de reserva',
+      `${res.pecaCodigo} (${res.pecaNome})`,
+      'Reservada',
+      'Disponível',
+      `Reserva cancelada: ${motivo}`
+    );
+  };
+
+  const convertReservationToSale = (reservationId: string): Piece | null => {
+    const res = reservations.find((r) => r.id === reservationId);
+    if (!res) return null;
+    const piece = pieces.find((p) => p.id === res.pecaId);
+    return piece || null;
+  };
+
+  // Liberar reservas expiradas automaticamente ao carregar
+  useEffect(() => {
+    reservations.forEach((res) => {
+      if (res.status === 'Ativa' && res.dataExpiracao && isDateOverdue(res.dataExpiracao)) {
+        setReservations((prev) =>
+          prev.map((r) => (r.id === res.id ? { ...r, status: 'Expirada' as const } : r))
+        );
+        updatePiece(res.pecaId, { status: 'Disponível' });
+        addAuditLog(
+          'Liberação de reserva',
+          `${res.pecaCodigo} (${res.pecaNome})`,
+          'Reservada',
+          'Disponível',
+          `Reserva expirou automaticamente em ${res.dataExpiracao}.`
+        );
+      }
+    });
+  }, []);
+
+  // Configurações & Backup
+  const updateStoreSettings = (newSettings: Partial<StoreSettings>) => {
+    setStoreSettings((prev) => {
+      const updated = { ...prev, ...newSettings };
+      addAuditLog('Configuração alterada', 'Dados e preferências da loja atualizados.');
+      return updated;
+    });
+  };
+
+  const resetToDemoData = () => {
+    setUsers(INITIAL_USERS);
+    setPieces(INITIAL_PIECES);
+    setCategories(INITIAL_CATEGORIES);
+    setCustomers(INITIAL_CUSTOMERS);
+    setSales(INITIAL_SALES);
+    setReservations(INITIAL_RESERVATIONS);
+    setAuditLogs(INITIAL_AUDIT_LOGS);
+    setStoreSettings(INITIAL_STORE_SETTINGS);
+
+    localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+    setCurrentUser(null);
+
+    addAuditLog('Configuração alterada', 'Banco de dados restaurado para os dados originais de demonstração.');
+  };
+
+  const exportBackupJSON = (): string => {
+    const backup = {
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      storeSettings,
+      users,
+      pieces,
+      categories,
+      customers,
+      sales,
+      reservations,
+      auditLogs,
+    };
+    return JSON.stringify(backup, null, 2);
+  };
+
+  const importBackupJSON = (jsonStr: string): { success: boolean; message: string } => {
+    try {
+      const data = JSON.parse(jsonStr);
+      if (!data.pieces || !data.sales || !data.customers) {
+        return { success: false, message: 'Arquivo de backup inválido ou incompatível.' };
+      }
+      if (data.users) setUsers(data.users);
+      if (data.pieces) setPieces(data.pieces);
+      if (data.categories) setCategories(data.categories);
+      if (data.customers) setCustomers(data.customers);
+      if (data.sales) setSales(data.sales);
+      if (data.reservations) setReservations(data.reservations);
+      if (data.auditLogs) setAuditLogs(data.auditLogs);
+      if (data.storeSettings) setStoreSettings(data.storeSettings);
+
+      addAuditLog('Configuração alterada', 'Backup completo restaurado a partir de arquivo JSON.');
+      return { success: true, message: 'Backup importado com sucesso!' };
+    } catch {
+      return { success: false, message: 'Erro ao processar arquivo JSON. Verifique o formato do arquivo.' };
+    }
+  };
+
+  const exportSystemBackup = () => {
+    const json = exportBackupJSON();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `backup_flor_de_margarida_${getCurrentDateBR().replace(/\//g, '-')}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const importSystemBackup = (jsonStr: string) => {
+    return importBackupJSON(jsonStr);
+  };
+
+  const resetToInitialData = () => {
+    resetToDemoData();
+  };
+
+  return (
+    <AppContext.Provider
+      value={{
+        currentUser,
+        users,
+        login,
+        logout,
+        recoverPassword,
+        toggleUserActive,
+        resetUserPassword,
+        addUser,
+        updateUserStatus,
+        updateUserPassword,
+
+        pieces,
+        categories,
+        addCategory,
+        removeCategory,
+        addPiece,
+        addBatchPieces,
+        updatePiece,
+        deleteOrInactivatePiece,
+
+        customers,
+        addCustomer,
+        updateCustomer,
+
+        sales,
+        createSale,
+        cancelSale,
+        returnPieces,
+        returnPieceFromSale,
+
+        payInstallment,
+        cancelInstallment,
+        updateInstallment,
+
+        reservations,
+        createReservation,
+        cancelReservation,
+        convertReservationToSale,
+
+        auditLogs,
+        addAuditLog,
+
+        storeSettings,
+        updateStoreSettings,
+        resetToDemoData,
+        resetToInitialData,
+        exportBackupJSON,
+        exportSystemBackup,
+        importBackupJSON,
+        importSystemBackup,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export const useApp = () => {
+  const context = useContext(AppContext);
+  if (!context) {
+    throw new Error('useApp deve ser utilizado dentro de um AppProvider');
+  }
+  return context;
+};
