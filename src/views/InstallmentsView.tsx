@@ -293,6 +293,13 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
                   </tr>
                 );
               })}
+              {filteredList.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="p-8 text-center text-xs text-stone-400">
+                    Nenhuma parcela ou carnê pendente encontrado.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

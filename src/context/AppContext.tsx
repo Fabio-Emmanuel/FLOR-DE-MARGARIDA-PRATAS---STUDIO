@@ -166,6 +166,23 @@ const STORAGE_KEYS = {
   SETTINGS: 'fmp_settings',
 };
 
+// Limpeza única para remover histórico antigo de produtos, clientes e vendas demonstrativas
+const HISTORY_CLEARED_FLAG = 'fmp_history_cleared_v1';
+if (typeof window !== 'undefined') {
+  try {
+    if (!localStorage.getItem(HISTORY_CLEARED_FLAG)) {
+      localStorage.removeItem(STORAGE_KEYS.PIECES);
+      localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
+      localStorage.removeItem(STORAGE_KEYS.SALES);
+      localStorage.removeItem(STORAGE_KEYS.RESERVATIONS);
+      localStorage.removeItem(STORAGE_KEYS.AUDIT_LOGS);
+      localStorage.setItem(HISTORY_CLEARED_FLAG, 'true');
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Usuário Atual
   const [currentUser, setCurrentUser] = useState<User | null>(() => {

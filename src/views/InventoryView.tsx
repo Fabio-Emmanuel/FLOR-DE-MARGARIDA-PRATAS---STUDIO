@@ -13,6 +13,7 @@ import {
   Search,
   Filter,
   Plus,
+  Minus,
   Layers,
   LayoutGrid,
   Table as TableIcon,
@@ -70,7 +71,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [formCategoria, setFormCategoria] = useState('Anéis');
   const [formTipoPrata, setFormTipoPrata] = useState<SilverType>('Prata 925');
   const [formTamanho, setFormTamanho] = useState('');
-  const [formQuantidade, setFormQuantidade] = useState<number>(1);
+  const [formQuantidade, setFormQuantidade] = useState<number | ''>(1);
   const [formFotoPrincipal, setFormFotoPrincipal] = useState('');
   const [formDescricao, setFormDescricao] = useState('');
   const [formColecao, setFormColecao] = useState('');
@@ -86,7 +87,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [batchColecao, setBatchColecao] = useState('');
   const [batchCusto, setBatchCusto] = useState<number | ''>('');
   const [batchPreco, setBatchPreco] = useState<number | ''>('');
-  const [batchQuantidadePorTamanho, setBatchQuantidadePorTamanho] = useState<number>(1);
+  const [batchQuantidadePorTamanho, setBatchQuantidadePorTamanho] = useState<number | ''>(1);
   const [batchFoto, setBatchFoto] = useState('');
   const [batchDescricao, setBatchDescricao] = useState('');
   const [batchTamanhosInput, setBatchTamanhosInput] = useState('Aro 14, Aro 16, Aro 18, Aro 20');
@@ -232,7 +233,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         nome: batchModeloNome.trim(),
         categoria: batchCategoria,
         tipoPrata: batchTipoPrata,
-        quantidade: batchQuantidadePorTamanho || 1,
+        quantidade: batchQuantidadePorTamanho ? Math.max(1, Number(batchQuantidadePorTamanho)) : 1,
         fotoPrincipal: batchFoto.trim() || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
         descricao: batchDescricao.trim() || `Modelo de ${batchModeloNome.trim()} em Prata.`,
         colecaoModelo: batchColecao.trim() || batchModeloNome.trim(),
@@ -454,8 +455,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
 
-      {/* EXIBIÇÃO: CARDS COM FOTOS */}
-      {viewMode === 'cards' ? (
+      {/* EXIBIÇÃO: CARDS COM FOTOS OU TABELA */}
+      {filteredPieces.length === 0 ? (
+        <div className="p-12 bg-white rounded-2xl border border-stone-200 text-center space-y-3 shadow-xs">
+          <div className="w-12 h-12 mx-auto rounded-full bg-stone-100 flex items-center justify-center text-stone-400">
+            <Layers className="w-6 h-6" />
+          </div>
+          <div className="text-sm font-semibold text-stone-800">
+            {search || selectedCategory !== 'Todas' || selectedStatus !== 'Todos'
+              ? 'Nenhuma joia encontrada com os filtros aplicados.'
+              : 'Nenhuma joia cadastrada no acervo.'}
+          </div>
+          <p className="text-xs text-stone-500 max-w-md mx-auto">
+            {search || selectedCategory !== 'Todas' || selectedStatus !== 'Todos'
+              ? 'Tente remover os filtros ou buscar por outro código ou modelo.'
+              : 'Cadastre suas peças de prata 925 clicando no botão "+ Nova Peça" ou "+ Adicionar em Lote" no topo da tela.'}
+          </p>
+        </div>
+      ) : viewMode === 'cards' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {paginatedPieces.map((piece) => (
             <div
@@ -813,18 +830,79 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <label className="block text-xs font-semibold text-stone-700 mb-1">
                 Quantidade em Estoque (Unidades) *
               </label>
-              <input
-                type="number"
-                min="1"
-                placeholder="Ex: 5"
-                value={formQuantidade}
-                onChange={(e) => setFormQuantidade(e.target.value ? parseInt(e.target.value, 10) : 1)}
-                required
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
-              />
-              <span className="text-[10px] text-stone-400 mt-0.5 block">
-                Quantas unidades dessa peça você possui para venda
-              </span>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center rounded-xl border border-stone-300 bg-white overflow-hidden shadow-xs focus-within:border-stone-500 focus-within:ring-2 focus-within:ring-stone-200">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormQuantidade((prev) => Math.max(1, (Number(prev) || 1) - 1))
+                      }
+                      className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                      aria-label="Diminuir quantidade"
+                      title="Diminuir"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      min="1"
+                      placeholder="1"
+                      value={formQuantidade}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '') {
+                          setFormQuantidade('');
+                        } else {
+                          const parsed = parseInt(val, 10);
+                          setFormQuantidade(isNaN(parsed) ? '' : Math.max(1, parsed));
+                        }
+                      }}
+                      onBlur={() => {
+                        if (formQuantidade === '' || Number(formQuantidade) < 1) {
+                          setFormQuantidade(1);
+                        }
+                      }}
+                      required
+                      className="w-16 sm:w-20 text-center text-base sm:text-sm p-2.5 font-bold text-stone-900 border-x border-stone-200 focus:outline-hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormQuantidade((prev) => (Number(prev) || 0) + 1)
+                      }
+                      className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                      aria-label="Aumentar quantidade"
+                      title="Aumentar"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Atalhos rápidos de quantidade para celular/Safari */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[1, 2, 3, 5, 10, 20].map((qty) => (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => setFormQuantidade(qty)}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all touch-manipulation cursor-pointer ${
+                          Number(formQuantidade) === qty
+                            ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {qty}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <span className="text-[11px] text-stone-500 block">
+                  Quantas unidades dessa peça você possui para venda (use os botões + e − ou digite qualquer número)
+                </span>
+              </div>
             </div>
 
             <div>
@@ -1029,18 +1107,87 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <label className="block text-xs font-semibold text-stone-700 mb-1">
                 Quantidade por Tamanho (Unidades) *
               </label>
-              <input
-                type="number"
-                min="1"
-                placeholder="Ex: 1"
-                value={batchQuantidadePorTamanho}
-                onChange={(e) => setBatchQuantidadePorTamanho(e.target.value ? parseInt(e.target.value, 10) : 1)}
-                required
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
-              />
-              <span className="text-[10px] text-stone-400 mt-0.5 block">
-                Quantas unidades de cada tamanho serão geradas
-              </span>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center rounded-xl border border-stone-300 bg-white overflow-hidden shadow-xs focus-within:border-stone-500 focus-within:ring-2 focus-within:ring-stone-200">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBatchQuantidadePorTamanho((prev) =>
+                          Math.max(1, (Number(prev) || 1) - 1)
+                        )
+                      }
+                      className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                      aria-label="Diminuir quantidade"
+                      title="Diminuir"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      min="1"
+                      placeholder="1"
+                      value={batchQuantidadePorTamanho}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '') {
+                          setBatchQuantidadePorTamanho('');
+                        } else {
+                          const parsed = parseInt(val, 10);
+                          setBatchQuantidadePorTamanho(
+                            isNaN(parsed) ? '' : Math.max(1, parsed));
+                        }
+                      }}
+                      onBlur={() => {
+                        if (
+                          batchQuantidadePorTamanho === '' ||
+                          Number(batchQuantidadePorTamanho) < 1
+                        ) {
+                          setBatchQuantidadePorTamanho(1);
+                        }
+                      }}
+                      required
+                      className="w-16 sm:w-20 text-center text-base sm:text-sm p-2.5 font-bold text-stone-900 border-x border-stone-200 focus:outline-hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBatchQuantidadePorTamanho(
+                          (prev) => (Number(prev) || 0) + 1
+                        )
+                      }
+                      className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                      aria-label="Aumentar quantidade"
+                      title="Aumentar"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Atalhos rápidos de quantidade */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[1, 2, 3, 5, 10].map((qty) => (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => setBatchQuantidadePorTamanho(qty)}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all touch-manipulation cursor-pointer ${
+                          Number(batchQuantidadePorTamanho) === qty
+                            ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {qty}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <span className="text-[11px] text-stone-500 block">
+                  Quantas unidades de cada tamanho serão geradas (use os botões + e − ou digite)
+                </span>
+              </div>
             </div>
 
             <div className="sm:col-span-2">
@@ -1165,19 +1312,91 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <label className="block text-xs font-semibold text-stone-700 mb-1">
                   Quantidade em Estoque (Unidades) *
                 </label>
-                <input
-                  type="number"
-                  min="0"
-                  value={editingPiece.quantidade ?? 1}
-                  onChange={(e) =>
-                    setEditingPiece({
-                      ...editingPiece,
-                      quantidade: e.target.value === '' ? 0 : parseInt(e.target.value, 10),
-                    })
-                  }
-                  required
-                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
-                />
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center rounded-xl border border-stone-300 bg-white overflow-hidden shadow-xs focus-within:border-stone-500 focus-within:ring-2 focus-within:ring-stone-200">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPiece((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  quantidade: Math.max(0, (Number(prev.quantidade) || 0) - 1),
+                                }
+                              : null
+                          )
+                        }
+                        className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                        aria-label="Diminuir quantidade"
+                        title="Diminuir"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        min="0"
+                        placeholder="0"
+                        value={editingPiece.quantidade ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditingPiece({
+                            ...editingPiece,
+                            quantidade: val === '' ? ('' as any) : Math.max(0, parseInt(val, 10) || 0),
+                          });
+                        }}
+                        onBlur={() => {
+                          if (editingPiece.quantidade === ('' as any) || editingPiece.quantidade === undefined) {
+                            setEditingPiece({ ...editingPiece, quantidade: 0 });
+                          }
+                        }}
+                        required
+                        className="w-16 sm:w-20 text-center text-base sm:text-sm p-2.5 font-bold text-stone-900 border-x border-stone-200 focus:outline-hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPiece((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  quantidade: (Number(prev.quantidade) || 0) + 1,
+                                }
+                              : null
+                          )
+                        }
+                        className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                        aria-label="Aumentar quantidade"
+                        title="Aumentar"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Atalhos rápidos de quantidade */}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[0, 1, 2, 5, 10].map((qty) => (
+                        <button
+                          key={qty}
+                          type="button"
+                          onClick={() => setEditingPiece({ ...editingPiece, quantidade: qty })}
+                          className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all touch-manipulation cursor-pointer ${
+                            Number(editingPiece.quantidade) === qty
+                              ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                              : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          {qty}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-stone-500 block">
+                    Ajuste o saldo físico em estoque (use os botões + e − ou digite qualquer número)
+                  </span>
+                </div>
               </div>
 
               <div>

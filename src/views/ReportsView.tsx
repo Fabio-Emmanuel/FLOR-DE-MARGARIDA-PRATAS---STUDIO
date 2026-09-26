@@ -7,7 +7,6 @@ import {
   isDateOverdue,
 } from '../utils/formatters';
 import {
-  FileBarChart,
   Download,
   Printer,
   Calendar,
@@ -16,18 +15,15 @@ import {
   Package,
   AlertCircle,
   Users,
-  Clock,
-  Sparkles,
+  FileSpreadsheet,
   CheckCircle,
 } from 'lucide-react';
 
 type ReportTab = 'vendas' | 'lucro' | 'maisVendidas' | 'paradas' | 'contasReceber' | 'clientes';
 
 export const ReportsView: React.FC = () => {
-  const { pieces, sales, customers } = useApp();
+  const { pieces, sales, customers, storeSettings } = useApp();
   const [activeTab, setActiveTab] = useState<ReportTab>('vendas');
-  const [dataInicio, setDataInicio] = useState('');
-  const [dataFim, setDataFim] = useState('');
 
   // 1. Relatório de Vendas
   const relatorioVendas = useMemo(() => {
@@ -124,15 +120,251 @@ export const ReportsView: React.FC = () => {
     return Object.values(map).sort((a, b) => b.total - a.total);
   }, [relatorioVendas, customers]);
 
-  // Exportação para CSV (compatível com Excel e Google Planilhas)
+  // Helper para escapar células de CSV
+  const escapeCsv = (val: string | number | undefined | null) => {
+    if (val === undefined || val === null) return '""';
+    const str = String(val).replace(/"/g, '""');
+    return `"${str}"`;
+  };
+
+  const formatNumCsv = (num: number) => {
+    return num.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  // Exportação Completa de Dados Financeiros Atuais para Controle Externo em CSV
+  const exportFinancialDataToCSV = () => {
+    let csv = '\uFEFF'; // BOM UTF-8 para compatibilidade perfeita com Excel, Calc e Google Planilhas
+
+    // Cabeçalho institucional
+    csv += 'RELATORIO FINANCEIRO CONSOLIDADO - CONTROLE EXTERNO\n';
+    csv += `Empresa: ${storeSettings?.nomeLoja || 'Flor de Margarida Pratas'}\n`;
+    csv += `CNPJ: ${storeSettings?.cnpj || 'Não informado'}\n`;
+    csv += `Data de Emissao: ${getCurrentDateBR()} - ${new Date().toLocaleTimeString('pt-BR')}\n`;
+    csv += `Finalidade: Controle Financeiro, Fluxo de Caixa e Conciliacao Externa\n\n`;
+
+    // 1. Resumo dos Dados Financeiros Atuais
+    csv += '--- 1. RESUMO DOS DADOS FINANCEIROS ATUAIS ---\n';
+    csv += 'Indicador Financeiro;Valor (R$)\n';
+
+    const receitaTotal = relatorioLucro.receitaTotal;
+    const custoTotal = relatorioLucro.custoTotal;
+    const lucroBruto = relatorioLucro.lucroBruto;
+    const margemLucro = relatorioLucro.margemLucro;
+
+    const totalDescontos = relatorioVendas.reduce((acc, s) => acc + (s.desconto || 0), 0);
+    const totalProdutosBruto = relatorioVendas.reduce((acc, s) => acc + (s.valorProdutos || s.valorFinal), 0);
+
+    // Contas a Receber e Valores Recebidos
+    let totalRecebido = 0;
+    let totalPendenteReceber = 0;
+    let totalVencido = 0;
+
+    sales.forEach((s) => {
+      if (s.status === 'Cancelada') return;
+      if (s.tipoVenda === 'À vista') {
+        totalRecebido += s.valorFinal;
+      } else {
+        totalRecebido += s.valorEntrada || 0;
+        s.parcelas?.forEach((p) => {
+          if (p.status === 'Paga') {
+            totalRecebido += p.valorPago || p.valor;
+          } else {
+            const isOverdue = p.status === 'Vencida' || isDateOverdue(p.dataVencimento);
+            if (isOverdue) {
+              totalVencido += p.valor;
+            } else {
+              totalPendenteReceber += p.valor;
+            }
+          }
+        });
+      }
+    });
+
+    const valorEstoqueCusto = pieces
+      .filter((p) => p.status === 'Disponível' || p.status === 'Reservada')
+      .reduce((acc, p) => acc + (p.custoAquisicao || 0) * (p.quantidade ?? 1), 0);
+
+    const valorEstoqueVenda = pieces
+      .filter((p) => p.status === 'Disponível' || p.status === 'Reservada')
+      .reduce((acc, p) => acc + (p.precoVenda || 0) * (p.quantidade ?? 1), 0);
+
+    const totalUnidadesEstoque = pieces
+      .filter((p) => p.status === 'Disponível' || p.status === 'Reservada')
+      .reduce((acc, p) => acc + (p.quantidade ?? 1), 0);
+
+    csv += `${escapeCsv('Faturamento Bruto (Total dos Produtos)')};${escapeCsv(formatNumCsv(totalProdutosBruto))}\n`;
+    csv += `${escapeCsv('Total de Descontos Concedidos')};${escapeCsv(formatNumCsv(totalDescontos))}\n`;
+    csv += `${escapeCsv('Faturamento Líquido Realizado')};${escapeCsv(formatNumCsv(receitaTotal))}\n`;
+    csv += `${escapeCsv('Custo Total de Aquisição das Joias Vendidas')};${escapeCsv(formatNumCsv(custoTotal))}\n`;
+    csv += `${escapeCsv('Lucro Bruto Realizado')};${escapeCsv(formatNumCsv(lucroBruto))}\n`;
+    csv += `${escapeCsv('Margem de Lucro Geral (%)')};${escapeCsv(margemLucro + '%')}\n`;
+    csv += `${escapeCsv('Total Efetivamente Recebido (À vista / Entradas / Parcelas Pagas)')};${escapeCsv(formatNumCsv(totalRecebido))}\n`;
+    csv += `${escapeCsv('Total em Contas a Receber (Parcelas Pendentes)')};${escapeCsv(formatNumCsv(totalPendenteReceber))}\n`;
+    csv += `${escapeCsv('Total Vencido / Inadimplência')};${escapeCsv(formatNumCsv(totalVencido))}\n`;
+    csv += `${escapeCsv('Capital em Estoque a Preço de Custo')};${escapeCsv(formatNumCsv(valorEstoqueCusto))}\n`;
+    csv += `${escapeCsv('Valor Potencial de Venda do Estoque')};${escapeCsv(formatNumCsv(valorEstoqueVenda))}\n`;
+    csv += `${escapeCsv('Lucro Projetado do Estoque Disponível')};${escapeCsv(formatNumCsv(valorEstoqueVenda - valorEstoqueCusto))}\n`;
+    csv += `${escapeCsv('Total de Unidades Físicas em Estoque')};${escapeCsv(totalUnidadesEstoque)}\n`;
+    csv += `${escapeCsv('Total de Modelos/Joias Cadastradas')};${escapeCsv(pieces.length)}\n`;
+    csv += `${escapeCsv('Total de Clientes Cadastrados')};${escapeCsv(customers.length)}\n`;
+    csv += `${escapeCsv('Quantidade de Vendas Realizadas')};${escapeCsv(relatorioVendas.length)}\n\n`;
+
+    // 2. Demonstrativo Detalhado de Vendas e Transações
+    csv += '--- 2. DEMONSTRATIVO DETALHADO DE VENDAS E TRANSAÇÕES ---\n';
+    csv += 'Numero Venda;Data e Hora;Cliente;WhatsApp;Canal de Venda;Tipo de Venda;Forma de Pagamento;Qtd Total Itens;Itens Vendidos (Detalhe);Valor Produtos;Desconto;Valor Final Liquido;Custo Total Venda;Lucro Bruto Venda;Margem %;Status Venda;Data Pagamento\n';
+
+    if (relatorioVendas.length === 0) {
+      csv += 'Nenhuma venda registrada até o momento.;;;;;;;;;;;;;;;\n';
+    } else {
+      relatorioVendas.forEach((s) => {
+        let custoVenda = 0;
+        let qtdItens = 0;
+        const itensNomes: string[] = [];
+
+        s.itens.forEach((it) => {
+          const p = pieces.find((pie) => pie.id === it.pecaId);
+          const custoUnit = it.custoUnitario || p?.custoAquisicao || 0;
+          const q = it.quantidade || 1;
+          custoVenda += custoUnit * q;
+          qtdItens += q;
+          itensNomes.push(`${q}x ${it.nome} (${it.categoria})`);
+        });
+
+        const lucroVenda = s.valorFinal - custoVenda;
+        const margemVenda = s.valorFinal > 0 ? ((lucroVenda / s.valorFinal) * 100).toFixed(1) + '%' : '0%';
+
+        csv += [
+          escapeCsv(s.numeroVenda),
+          escapeCsv(s.dataHora),
+          escapeCsv(s.clienteNome || 'Cliente não informado'),
+          escapeCsv(s.clienteWhatsapp || '-'),
+          escapeCsv(s.canalVenda),
+          escapeCsv(s.tipoVenda),
+          escapeCsv(s.formaPagamento),
+          escapeCsv(qtdItens),
+          escapeCsv(itensNomes.join(' | ')),
+          escapeCsv(formatNumCsv(s.valorProdutos || s.valorFinal)),
+          escapeCsv(formatNumCsv(s.desconto || 0)),
+          escapeCsv(formatNumCsv(s.valorFinal)),
+          escapeCsv(formatNumCsv(custoVenda)),
+          escapeCsv(formatNumCsv(lucroVenda)),
+          escapeCsv(margemVenda),
+          escapeCsv(s.status),
+          escapeCsv(s.dataPagamento || '-'),
+        ].join(';') + '\n';
+      });
+    }
+    csv += '\n';
+
+    // 3. Demonstrativo de Contas a Receber e Parcelamento
+    csv += '--- 3. DEMONSTRATIVO DE CONTAS A RECEBER E PARCELAMENTO ---\n';
+    csv += 'Numero Venda;Parcela;Cliente;WhatsApp;Data Vencimento;Valor Parcela;Valor Pago;Saldo em Aberto;Status;Data Pagamento;Forma Pagamento;Observacoes\n';
+
+    let parcelasContador = 0;
+    sales.forEach((s) => {
+      if (s.status === 'Cancelada' || !s.parcelas) return;
+      s.parcelas.forEach((p) => {
+        parcelasContador++;
+        const isOverdue = p.status === 'Vencida' || (p.status === 'Pendente' && isDateOverdue(p.dataVencimento));
+        const statusLabel = p.status === 'Paga' ? 'Paga' : isOverdue ? 'Vencida' : 'Pendente';
+        const valorPago = p.valorPago || (p.status === 'Paga' ? p.valor : 0);
+        const saldoAberto = Math.max(0, p.valor - valorPago);
+
+        csv += [
+          escapeCsv(s.numeroVenda),
+          escapeCsv(`${p.numeroParcela}/${p.totalParcelas}`),
+          escapeCsv(s.clienteNome || 'Cliente'),
+          escapeCsv(s.clienteWhatsapp || '-'),
+          escapeCsv(p.dataVencimento),
+          escapeCsv(formatNumCsv(p.valor)),
+          escapeCsv(formatNumCsv(valorPago)),
+          escapeCsv(formatNumCsv(saldoAberto)),
+          escapeCsv(statusLabel),
+          escapeCsv(p.dataPagamento || '-'),
+          escapeCsv(p.formaPagamento || s.formaPagamento || '-'),
+          escapeCsv(p.observacoes || '-'),
+        ].join(';') + '\n';
+      });
+    });
+
+    if (parcelasContador === 0) {
+      csv += 'Nenhuma parcela a receber registrada.;;;;;;;;;;;\n';
+    }
+    csv += '\n';
+
+    // 4. Faturamento por Forma de Pagamento
+    csv += '--- 4. FATURAMENTO POR FORMA DE PAGAMENTO ---\n';
+    csv += 'Forma de Pagamento;Quantidade de Vendas;Total Faturado (R$);Participacao (%)\n';
+
+    const porPagamento: Record<string, { qtd: number; total: number }> = {};
+    relatorioVendas.forEach((s) => {
+      const forma = s.formaPagamento || 'Outro';
+      if (!porPagamento[forma]) porPagamento[forma] = { qtd: 0, total: 0 };
+      porPagamento[forma].qtd += 1;
+      porPagamento[forma].total += s.valorFinal;
+    });
+
+    if (Object.keys(porPagamento).length === 0) {
+      csv += 'Nenhuma venda registrada.;0;0,00;0%\n';
+    } else {
+      Object.entries(porPagamento).forEach(([forma, dados]) => {
+        const part = receitaTotal > 0 ? ((dados.total / receitaTotal) * 100).toFixed(1) + '%' : '0%';
+        csv += `${escapeCsv(forma)};${escapeCsv(dados.qtd)};${escapeCsv(formatNumCsv(dados.total))};${escapeCsv(part)}\n`;
+      });
+    }
+    csv += '\n';
+
+    // 5. Faturamento por Canal de Venda
+    csv += '--- 5. FATURAMENTO POR CANAL DE VENDA ---\n';
+    csv += 'Canal de Venda;Quantidade de Vendas;Total Faturado (R$);Participacao (%)\n';
+
+    const porCanal: Record<string, { qtd: number; total: number }> = {};
+    relatorioVendas.forEach((s) => {
+      const canal = s.canalVenda || 'Outro';
+      if (!porCanal[canal]) porCanal[canal] = { qtd: 0, total: 0 };
+      porCanal[canal].qtd += 1;
+      porCanal[canal].total += s.valorFinal;
+    });
+
+    if (Object.keys(porCanal).length === 0) {
+      csv += 'Nenhum canal registrado.;0;0,00;0%\n';
+    } else {
+      Object.entries(porCanal).forEach(([canal, dados]) => {
+        const part = receitaTotal > 0 ? ((dados.total / receitaTotal) * 100).toFixed(1) + '%' : '0%';
+        csv += `${escapeCsv(canal)};${escapeCsv(dados.qtd)};${escapeCsv(formatNumCsv(dados.total))};${escapeCsv(part)}\n`;
+      });
+    }
+
+    // Download do arquivo CSV via Blob
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute(
+      'download',
+      `dados_financeiros_controle_externo_${getCurrentDateBR().replace(/\//g, '-')}.csv`
+    );
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // Exportação para CSV da Aba Atual
   const exportToCSV = () => {
-    let csvContent = 'data:text/csv;charset=utf-8,\uFEFF';
+    let csvContent = '\uFEFF';
 
     if (activeTab === 'vendas') {
       csvContent += 'Numero;Data;Cliente;Canal;Tipo;Pagamento;ValorFinal\n';
       relatorioVendas.forEach((s) => {
         csvContent += `"${s.numeroVenda}";"${s.dataHora}";"${s.clienteNome}";"${s.canalVenda}";"${s.tipoVenda}";"${s.formaPagamento}";"${s.valorFinal}"\n`;
       });
+    } else if (activeTab === 'lucro') {
+      csvContent += 'Indicador;Valor\n';
+      csvContent += `"Receita Total";"${formatCurrency(relatorioLucro.receitaTotal)}"\n`;
+      csvContent += `"Custo de Aquisicao";"${formatCurrency(relatorioLucro.custoTotal)}"\n`;
+      csvContent += `"Lucro Bruto Estimado";"${formatCurrency(relatorioLucro.lucroBruto)}"\n`;
+      csvContent += `"Margem de Lucro Media";"${relatorioLucro.margemLucro}%"\n`;
     } else if (activeTab === 'maisVendidas') {
       csvContent += 'Joia;Categoria;QuantidadeVendida;ReceitaTotal\n';
       relatorioMaisVendidas.forEach((i) => {
@@ -143,6 +375,11 @@ export const ReportsView: React.FC = () => {
       relatorioContasReceber.forEach((c) => {
         csvContent += `"${c.cliente}";"${c.venda}";"${c.parcelaNum}";"${c.valor}";"${c.vencimento}";"${c.status}"\n`;
       });
+    } else if (activeTab === 'clientes') {
+      csvContent += 'Cliente;Instagram;Compras;TotalGasto\n';
+      relatorioClientes.forEach((c) => {
+        csvContent += `"${c.nome}";"${c.instagram || ''}";"${c.compras}";"${c.total}"\n`;
+      });
     } else {
       csvContent += 'Joia;Codigo;Categoria;TipoPrata;Tamanho;Custo;PrecoVenda;DataEntrada\n';
       relatorioParadas.forEach((p) => {
@@ -150,13 +387,15 @@ export const ReportsView: React.FC = () => {
       });
     }
 
-    const encodedUri = encodeURI(csvContent);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.href = url;
     link.setAttribute('download', `relatorio_flor_de_margarida_${activeTab}_${getCurrentDateBR().replace(/\//g, '-')}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handlePrint = () => {
@@ -166,7 +405,7 @@ export const ReportsView: React.FC = () => {
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       {/* Topo: Título & Botões de Exportação */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-stone-200">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2 border-b border-stone-200">
         <div>
           <h1
             className="text-xl sm:text-2xl font-serif font-bold text-stone-900 tracking-tight"
@@ -175,27 +414,40 @@ export const ReportsView: React.FC = () => {
             Relatórios Gerenciais & Financeiros
           </h1>
           <p className="text-xs sm:text-sm text-stone-500 mt-0.5">
-            Análises de faturamento, margem de lucro em joias de prata e exportação de dados em planilha CSV.
+            Análises de faturamento, margem de lucro em joias de prata e exportação de dados financeiros para controle externo em CSV.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          {/* BOTÃO SOLICITADO: EXPORTAR DADOS FINANCEIROS EM CSV PARA CONTROLE EXTERNO */}
           <button
             type="button"
-            onClick={handlePrint}
-            className="px-3.5 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            onClick={exportFinancialDataToCSV}
+            className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-2 transition-all cursor-pointer"
+            title="Exportar dados financeiros consolidados (vendas, custos, lucros, recebíveis) para controle externo em formato CSV"
           >
-            <Printer className="w-4 h-4 text-stone-600" />
-            <span>Imprimir</span>
+            <DollarSign className="w-4 h-4 text-emerald-300" />
+            <span>Exportar Dados Financeiros (CSV)</span>
           </button>
 
           <button
             type="button"
             onClick={exportToCSV}
-            className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+            className="px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+            title="Exportar dados da tabela ativa atual"
           >
             <Download className="w-4 h-4" />
-            <span>Exportar CSV (Excel)</span>
+            <span>Exportar Aba (CSV)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="px-3 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Imprimir relatório"
+          >
+            <Printer className="w-4 h-4 text-stone-600" />
+            <span>Imprimir</span>
           </button>
         </div>
       </div>
@@ -298,19 +550,27 @@ export const ReportsView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 text-stone-800">
-                {relatorioVendas.map((s) => (
-                  <tr key={s.id} className="hover:bg-stone-50">
-                    <td className="p-3 font-mono font-bold">{s.numeroVenda}</td>
-                    <td className="p-3 text-stone-500">{s.dataHora}</td>
-                    <td className="p-3 font-medium">{s.clienteNome}</td>
-                    <td className="p-3">{s.canalVenda}</td>
-                    <td className="p-3">
-                      {s.itens.reduce((acc, i) => acc + (i.quantidade || 1), 0)} un. ({s.itens.length} modelo{s.itens.length > 1 ? 's' : ''})
+                {relatorioVendas.length > 0 ? (
+                  relatorioVendas.map((s) => (
+                    <tr key={s.id} className="hover:bg-stone-50">
+                      <td className="p-3 font-mono font-bold">{s.numeroVenda}</td>
+                      <td className="p-3 text-stone-500">{s.dataHora}</td>
+                      <td className="p-3 font-medium">{s.clienteNome || 'Cliente não informado'}</td>
+                      <td className="p-3">{s.canalVenda}</td>
+                      <td className="p-3">
+                        {s.itens.reduce((acc, i) => acc + (i.quantidade || 1), 0)} un. ({s.itens.length} modelo{s.itens.length > 1 ? 's' : ''})
+                      </td>
+                      <td className="p-3">{s.tipoVenda} ({s.formaPagamento})</td>
+                      <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(s.valorFinal)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-xs text-stone-400">
+                      Nenhuma venda registrada até o momento. As vendas finalizadas aparecerão automaticamente aqui.
                     </td>
-                    <td className="p-3">{s.tipoVenda} ({s.formaPagamento})</td>
-                    <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(s.valorFinal)}</td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
@@ -324,7 +584,7 @@ export const ReportsView: React.FC = () => {
             <div className="p-4 bg-white rounded-2xl border border-stone-200 shadow-xs">
               <div className="text-xs text-stone-500 uppercase tracking-wider font-semibold">Receita Total de Vendas</div>
               <div className="text-2xl font-bold text-stone-900 mt-1">{formatCurrency(relatorioLucro.receitaTotal)}</div>
-              <div className="text-xs text-stone-400 mt-0.5">Valor bruto faturado</div>
+              <div className="text-xs text-stone-400 mt-0.5">Valor líquido faturado</div>
             </div>
 
             <div className="p-4 bg-white rounded-2xl border border-stone-200 shadow-xs">
@@ -345,6 +605,29 @@ export const ReportsView: React.FC = () => {
               <div className="text-xs text-stone-400 mt-0.5">Retorno sobre joias em prata</div>
             </div>
           </div>
+
+          {/* BANNER/CARD DEDICADO DE EXPORTAÇÃO FINANCEIRA CSV */}
+          <div className="p-5 bg-emerald-50/90 rounded-2xl border border-emerald-200 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-800 shrink-0">
+                <FileSpreadsheet className="w-6 h-6" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-emerald-950">Exportação de Dados Financeiros para Controle Externo (CSV)</h4>
+                <p className="text-xs text-emerald-800 mt-0.5 max-w-2xl leading-relaxed">
+                  Gere e baixe uma planilha CSV completa com demonstrativo de receitas brutas, descontos, lucro bruto, custos de reposição, parcelas a receber e distribuição por pagamento/canal, pronta para abertura no Microsoft Excel ou Google Planilhas.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={exportFinancialDataToCSV}
+              className="px-5 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-all shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Exportar Dados Financeiros (CSV)</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -361,14 +644,22 @@ export const ReportsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 text-stone-800">
-              {relatorioMaisVendidas.map((item) => (
-                <tr key={item.nome} className="hover:bg-stone-50">
-                  <td className="p-3 font-semibold">{item.nome}</td>
-                  <td className="p-3 text-stone-500">{item.categoria}</td>
-                  <td className="p-3 font-bold text-stone-800">{item.qtd} unidade(s)</td>
-                  <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(item.receita)}</td>
+              {relatorioMaisVendidas.length > 0 ? (
+                relatorioMaisVendidas.map((item) => (
+                  <tr key={item.nome} className="hover:bg-stone-50">
+                    <td className="p-3 font-semibold">{item.nome}</td>
+                    <td className="p-3 text-stone-500">{item.categoria}</td>
+                    <td className="p-3 font-bold text-stone-800">{item.qtd} unidade(s)</td>
+                    <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(item.receita)}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={4} className="p-8 text-center text-xs text-stone-400">
+                    Nenhuma joia vendida até o momento.
+                  </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
@@ -393,17 +684,25 @@ export const ReportsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 text-stone-800">
-              {relatorioParadas.map((p) => (
-                <tr key={p.id} className="hover:bg-stone-50">
-                  <td className="p-3 font-mono font-bold">{p.codigoInterno}</td>
-                  <td className="p-3 font-semibold">{p.nome}</td>
-                  <td className="p-3 text-stone-500">{p.categoria}</td>
-                  <td className="p-3">{p.tipoPrata}</td>
-                  <td className="p-3 text-stone-500">{p.dataEntrada}</td>
-                  <td className="p-3 text-stone-500">{formatCurrency(p.custoAquisicao)}</td>
-                  <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(p.precoVenda)}</td>
+              {relatorioParadas.length > 0 ? (
+                relatorioParadas.map((p) => (
+                  <tr key={p.id} className="hover:bg-stone-50">
+                    <td className="p-3 font-mono font-bold">{p.codigoInterno}</td>
+                    <td className="p-3 font-semibold">{p.nome}</td>
+                    <td className="p-3 text-stone-500">{p.categoria}</td>
+                    <td className="p-3">{p.tipoPrata}</td>
+                    <td className="p-3 text-stone-500">{p.dataEntrada}</td>
+                    <td className="p-3 text-stone-500">{formatCurrency(p.custoAquisicao)}</td>
+                    <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(p.precoVenda)}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={7} className="p-8 text-center text-xs text-stone-400">
+                    Nenhuma peça em estoque disponível no momento.
+                  </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
@@ -424,20 +723,28 @@ export const ReportsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 text-stone-800">
-              {relatorioContasReceber.map((item, idx) => (
-                <tr key={idx} className={`hover:bg-stone-50 ${item.isOverdue ? 'bg-rose-50/40 text-rose-900' : ''}`}>
-                  <td className="p-3 font-semibold">{item.cliente}</td>
-                  <td className="p-3 font-mono">{item.venda}</td>
-                  <td className="p-3">{item.parcelaNum}</td>
-                  <td className="p-3 font-medium">{formatDateBR(item.vencimento)}</td>
-                  <td className="p-3">
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${item.isOverdue ? 'bg-rose-100 text-rose-700' : 'bg-blue-50 text-blue-700'}`}>
-                      {item.status}
-                    </span>
+              {relatorioContasReceber.length > 0 ? (
+                relatorioContasReceber.map((item, idx) => (
+                  <tr key={idx} className={`hover:bg-stone-50 ${item.isOverdue ? 'bg-rose-50/40 text-rose-900' : ''}`}>
+                    <td className="p-3 font-semibold">{item.cliente}</td>
+                    <td className="p-3 font-mono">{item.venda}</td>
+                    <td className="p-3">{item.parcelaNum}</td>
+                    <td className="p-3 font-medium">{formatDateBR(item.vencimento)}</td>
+                    <td className="p-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${item.isOverdue ? 'bg-rose-100 text-rose-700' : 'bg-blue-50 text-blue-700'}`}>
+                        {item.status}
+                      </span>
+                    </td>
+                    <td className="p-3 font-bold text-right">{formatCurrency(item.valor)}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-xs text-stone-400">
+                    Nenhuma conta ou parcela pendente a receber no momento.
                   </td>
-                  <td className="p-3 font-bold text-right">{formatCurrency(item.valor)}</td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
@@ -456,14 +763,22 @@ export const ReportsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 text-stone-800">
-              {relatorioClientes.map((c) => (
-                <tr key={c.nome} className="hover:bg-stone-50">
-                  <td className="p-3 font-semibold">{c.nome}</td>
-                  <td className="p-3 text-pink-600 font-medium">{c.instagram || '-'}</td>
-                  <td className="p-3 text-stone-600">{c.compras} pedido(s)</td>
-                  <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(c.total)}</td>
+              {relatorioClientes.length > 0 ? (
+                relatorioClientes.map((c) => (
+                  <tr key={c.nome} className="hover:bg-stone-50">
+                    <td className="p-3 font-semibold">{c.nome}</td>
+                    <td className="p-3 text-pink-600 font-medium">{c.instagram || '-'}</td>
+                    <td className="p-3 text-stone-600">{c.compras} pedido(s)</td>
+                    <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(c.total)}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={4} className="p-8 text-center text-xs text-stone-400">
+                    Nenhum cliente com compras registradas até o momento.
+                  </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
