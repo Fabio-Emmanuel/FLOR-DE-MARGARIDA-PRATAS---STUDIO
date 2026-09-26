@@ -38,8 +38,8 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
 }) => {
   const { pieces, customers, addCustomer, createSale, reservations } = useApp();
 
-  // Estado do Carrinho / Peças
-  const [selectedPieces, setSelectedPieces] = useState<Piece[]>([]);
+  // Estado do Carrinho / Peças com Quantidade
+  const [cartItems, setCartItems] = useState<{ piece: Piece; quantidade: number }[]>([]);
   const [searchPieceQuery, setSearchPieceQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('Todas');
 
@@ -76,17 +76,25 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
   // Inicializar com peça pré-selecionada (ex: vindo do botão "Vender" no estoque ou reserva)
   React.useEffect(() => {
     if (preSelectedPiece && isOpen) {
-      if (!selectedPieces.some((p) => p.id === preSelectedPiece.id)) {
-        setSelectedPieces([preSelectedPiece]);
-      }
+      setCartItems((prev) => {
+        if (!prev.some((item) => item.piece.id === preSelectedPiece.id)) {
+          return [{ piece: preSelectedPiece, quantidade: 1 }, ...prev];
+        }
+        return prev;
+      });
     }
   }, [preSelectedPiece, isOpen]);
 
   // Peças disponíveis para adicionar
   const availablePieces = useMemo(() => {
     return pieces.filter((p) => {
-      // Já está no carrinho
-      if (selectedPieces.some((sel) => sel.id === p.id)) return false;
+      // Já está no carrinho e esgotou a quantidade disponível?
+      const inCart = cartItems.find((item) => item.piece.id === p.id);
+      const saldoDisponivel = p.quantidade ?? 1;
+      if (inCart && inCart.quantidade >= saldoDisponivel) return false;
+
+      // Se o saldo for 0 e não for reservada para este cliente, não lista
+      if (saldoDisponivel <= 0 && p.status !== 'Reservada') return false;
 
       // Status deve ser Disponível OU se for reservada por este cliente
       if (p.status !== 'Disponível') {
@@ -114,7 +122,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
 
       return true;
     });
-  }, [pieces, selectedPieces, selectedCustomerId, reservations, filterCategory, searchPieceQuery]);
+  }, [pieces, cartItems, selectedCustomerId, reservations, filterCategory, searchPieceQuery]);
 
   // Categorias para filtro
   const categoriesList = useMemo(() => {
@@ -123,7 +131,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
   }, [pieces]);
 
   // Cálculos de Totais
-  const totalBruto = selectedPieces.reduce((acc, p) => acc + p.precoVenda, 0);
+  const totalBruto = cartItems.reduce((acc, item) => acc + item.piece.precoVenda * item.quantidade, 0);
 
   const valorDescontoCalculado = useMemo(() => {
     if (!descontoValor || descontoValor <= 0) return 0;
@@ -135,14 +143,44 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
 
   const totalLiquido = Math.max(0, totalBruto - valorDescontoCalculado);
 
-  // Manipular Adição de Peça
+  // Manipular Adição de Peça ao Carrinho
   const handleAddPiece = (piece: Piece) => {
-    setSelectedPieces((prev) => [...prev, piece]);
+    setCartItems((prev) => {
+      const existing = prev.find((item) => item.piece.id === piece.id);
+      const saldoMaximo = Math.max(1, piece.quantidade ?? 1);
+
+      if (existing) {
+        if (existing.quantidade < saldoMaximo) {
+          return prev.map((item) =>
+            item.piece.id === piece.id
+              ? { ...item, quantidade: item.quantidade + 1 }
+              : item
+          );
+        } else {
+          setErrorMessage(`Estoque máximo atingido para ${piece.nome} (${saldoMaximo} un.).`);
+          return prev;
+        }
+      }
+      return [...prev, { piece, quantidade: 1 }];
+    });
     setErrorMessage('');
   };
 
+  // Alterar Quantidade do Item no Carrinho
+  const handleUpdateQuantity = (pieceId: string, novaQtd: number) => {
+    setCartItems((prev) =>
+      prev.map((item) => {
+        if (item.piece.id !== pieceId) return item;
+        const saldoMaximo = Math.max(1, item.piece.quantidade ?? 1);
+        const qtdAjustada = Math.max(1, Math.min(saldoMaximo, novaQtd));
+        return { ...item, quantidade: qtdAjustada };
+      })
+    );
+  };
+
+  // Remover Item do Carrinho
   const handleRemovePiece = (pieceId: string) => {
-    setSelectedPieces((prev) => prev.filter((p) => p.id !== pieceId));
+    setCartItems((prev) => prev.filter((item) => item.piece.id !== pieceId));
   };
 
   // Cadastrar Cliente Rápido sem sair da tela
@@ -166,8 +204,8 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
 
   // Finalizar e Confirmar Venda
   const handleConfirmSale = () => {
-    if (selectedPieces.length === 0) {
-      setErrorMessage('Selecione pelo menos uma peça para registrar a venda.');
+    if (cartItems.length === 0) {
+      setErrorMessage('Selecione pelo menos uma joia para registrar a venda.');
       return;
     }
 
@@ -179,7 +217,8 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
       clienteWhatsapp: customer?.whatsapp,
       canalVenda,
       tipoVenda,
-      pecasSelecionadas: selectedPieces,
+      itensVenda: cartItems.map((item) => ({ peca: item.piece, quantidade: item.quantidade })),
+      pecasSelecionadas: cartItems.map((item) => item.piece),
       desconto: valorDescontoCalculado,
       formaPagamento,
       observacoes: observacoes.trim() || undefined,
@@ -199,7 +238,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
     }
 
     // Limpar e Fechar
-    setSelectedPieces([]);
+    setCartItems([]);
     setSelectedCustomerId('');
     setDescontoValor(0);
     setObservacoes('');
@@ -325,54 +364,102 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="text-xs font-bold text-stone-800 uppercase tracking-wider">
-              2. Joias Selecionadas ({selectedPieces.length})
+              2. Joias no Pedido ({cartItems.reduce((acc, it) => acc + it.quantidade, 0)} peça(s) no total)
             </label>
             <span className="text-xs text-stone-500">
-              Subtotal: <strong>{formatCurrency(totalBruto)}</strong>
+              Subtotal: <strong className="text-stone-900">{formatCurrency(totalBruto)}</strong>
             </span>
           </div>
 
           {/* Peças no Carrinho */}
-          {selectedPieces.length > 0 ? (
+          {cartItems.length > 0 ? (
             <div className="border border-stone-200 rounded-2xl overflow-hidden divide-y divide-stone-100 bg-white">
-              {selectedPieces.map((p) => (
-                <div key={p.id} className="p-3 sm:p-3.5 flex items-center justify-between gap-3 hover:bg-stone-50/50">
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={p.fotoPrincipal}
-                      alt={p.nome}
-                      className="w-12 h-12 object-cover rounded-xl border border-stone-200 shrink-0"
-                    />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono font-bold text-stone-700 bg-stone-100 px-1.5 py-0.5 rounded">
-                          {p.codigoInterno}
-                        </span>
-                        <h4 className="text-xs sm:text-sm font-semibold text-stone-900">{p.nome}</h4>
-                      </div>
-                      <div className="text-[11px] text-stone-500 mt-0.5 flex items-center gap-2">
-                        <span>{p.tipoPrata}</span>
-                        {p.tamanho && <span>• Tam: {p.tamanho}</span>}
-                        <span>• Custo: {formatCurrency(p.custoAquisicao)}</span>
+              {cartItems.map(({ piece, quantidade }) => {
+                const maxDisponivel = Math.max(1, piece.quantidade ?? 1);
+                return (
+                  <div key={piece.id} className="p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-stone-50/50">
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={piece.fotoPrincipal}
+                        alt={piece.nome}
+                        className="w-12 h-12 object-cover rounded-xl border border-stone-200 shrink-0"
+                      />
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono font-bold text-stone-700 bg-stone-100 px-1.5 py-0.5 rounded">
+                            {piece.codigoInterno}
+                          </span>
+                          <h4 className="text-xs sm:text-sm font-semibold text-stone-900">{piece.nome}</h4>
+                        </div>
+                        <div className="text-[11px] text-stone-500 mt-0.5 flex flex-wrap items-center gap-2">
+                          <span>{piece.tipoPrata}</span>
+                          {piece.tamanho && <span>• Tam: {piece.tamanho}</span>}
+                          <span>• Unid: {formatCurrency(piece.precoVenda)}</span>
+                          <span className="text-emerald-700 font-medium bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-100 text-[10px]">
+                            Disponível: {maxDisponivel} un.
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs sm:text-sm font-bold text-stone-900">
-                      {formatCurrency(p.precoVenda)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemovePiece(p.id)}
-                      className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                      title="Remover peça da venda"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center justify-between sm:justify-end gap-3 self-end sm:self-center">
+                      {/* Seletor de Quantidade */}
+                      <div className="flex items-center gap-1 bg-stone-100 p-1 rounded-xl border border-stone-200">
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateQuantity(piece.id, quantidade - 1)}
+                          disabled={quantidade <= 1}
+                          className="w-6 h-6 flex items-center justify-center rounded-lg bg-white border border-stone-200 text-stone-700 font-bold hover:bg-stone-50 disabled:opacity-30 disabled:cursor-not-allowed transition-all text-xs"
+                          title="Diminuir quantidade"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min="1"
+                          max={maxDisponivel}
+                          value={quantidade}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
+                            handleUpdateQuantity(piece.id, isNaN(val) ? 1 : val);
+                          }}
+                          className="w-8 text-center text-xs font-bold text-stone-900 bg-transparent focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateQuantity(piece.id, quantidade + 1)}
+                          disabled={quantidade >= maxDisponivel}
+                          className="w-6 h-6 flex items-center justify-center rounded-lg bg-white border border-stone-200 text-stone-700 font-bold hover:bg-stone-50 disabled:opacity-30 disabled:cursor-not-allowed transition-all text-xs"
+                          title="Aumentar quantidade"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      {/* Subtotal do Item */}
+                      <div className="text-right min-w-[75px]">
+                        <div className="text-xs sm:text-sm font-bold text-stone-900">
+                          {formatCurrency(piece.precoVenda * quantidade)}
+                        </div>
+                        {quantidade > 1 && (
+                          <div className="text-[10px] text-stone-400">
+                            {quantidade}x {formatCurrency(piece.precoVenda)}
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePiece(piece.id)}
+                        className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                        title="Remover peça da venda"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="p-5 border-2 border-dashed border-stone-200 rounded-2xl text-center bg-stone-50/50 text-stone-500 text-xs">
@@ -429,6 +516,9 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
                           <span>{piece.categoria}</span>
                           {piece.tamanho && <span>• {piece.tamanho}</span>}
                           <span>• {piece.tipoPrata}</span>
+                          <span className="text-emerald-700 font-semibold bg-emerald-50 px-1 rounded text-[10px]">
+                            Estoque: {piece.quantidade ?? 1} un.
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -637,7 +727,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
         <div className="p-4 bg-stone-900 text-white rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="space-y-0.5 text-center sm:text-left">
             <div className="text-xs text-stone-400">
-              Total ({selectedPieces.length} joias):
+              Total ({cartItems.reduce((acc, it) => acc + it.quantidade, 0)} peça(s) no total):
               {valorDescontoCalculado > 0 && (
                 <span className="ml-2 text-rose-300">
                   (Desconto: -{formatCurrency(valorDescontoCalculado)})
@@ -661,7 +751,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
             <button
               type="button"
               onClick={handleConfirmSale}
-              disabled={selectedPieces.length === 0}
+              disabled={cartItems.length === 0}
               className="flex-1 sm:flex-none px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md shadow-emerald-950/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <CheckCircle className="w-4 h-4" />

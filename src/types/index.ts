@@ -35,7 +35,8 @@ export interface Piece {
   categoria: string;
   tipoPrata: SilverType;
   tamanho?: string; // e.g. "Aro 16", "45 cm", "18 cm"
-  pesoGramas?: number; // informativo, e.g. 3.4
+  quantidade: number; // Quantidade de unidades da peça em estoque (substitui o peso em gramas)
+  pesoGramas?: number; // informativo, opcional
   fotoPrincipal: string;
   fotosAdicionais?: string[];
   descricao: string;
@@ -101,6 +102,7 @@ export interface SaleItem {
   nome: string;
   categoria: string;
   tamanho?: string;
+  quantidade: number; // Quantidade comprada desta joia pelo cliente
   precoUnitario: number;
   custoUnitario: number;
   foto?: string;

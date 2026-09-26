@@ -364,7 +364,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         <span className="font-mono font-bold text-stone-900">{s.numeroVenda}</span>
                         <span className="text-stone-400 ml-2">{s.dataHora}</span>
                         <div className="text-stone-600 mt-0.5">
-                          {s.itens.map((i) => i.nome).join(', ')}
+                          {s.itens.map((i) => `${(i.quantidade && i.quantidade > 1) ? `${i.quantidade}x ` : ''}${i.nome}`).join(', ')}
                         </div>
                       </div>
                       <div className="text-right">

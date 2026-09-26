@@ -46,7 +46,7 @@ interface AppContextType {
   addPiece: (piece: Omit<Piece, 'id' | 'codigoInterno' | 'historico'>) => Piece;
   addBatchPieces: (
     basePiece: Omit<Piece, 'id' | 'codigoInterno' | 'historico' | 'tamanho'>,
-    variations: { tamanho: string; precoVenda?: number; custoAquisicao?: number }[]
+    variations: { tamanho: string; quantidade?: number; precoVenda?: number; custoAquisicao?: number }[]
   ) => Piece[];
   updatePiece: (id: string, updates: Partial<Piece>) => void;
   deleteOrInactivatePiece: (id: string, reason?: string) => void;
@@ -64,7 +64,8 @@ interface AppContextType {
     clienteWhatsapp?: string;
     canalVenda: SalesChannel;
     tipoVenda: SaleType;
-    pecasSelecionadas: Piece[];
+    itensVenda?: { peca: Piece; quantidade: number }[];
+    pecasSelecionadas?: Piece[];
     desconto: number;
     formaPagamento: PaymentMethod;
     observacoes?: string;
@@ -451,8 +452,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Peças
   const addPiece = (pieceData: Omit<Piece, 'id' | 'codigoInterno' | 'historico'>): Piece => {
     const codigoInterno = getNextPieceCode();
+    const quantidade = pieceData.quantidade !== undefined ? Number(pieceData.quantidade) : 1;
     const newPiece: Piece = {
       ...pieceData,
+      quantidade,
       id: 'peca_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       codigoInterno,
       historico: [
@@ -460,7 +463,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           id: 'hist_' + Date.now(),
           data: getCurrentDateTimeBR(),
           tipo: 'Cadastro',
-          descricao: 'Peça cadastrada no estoque.',
+          descricao: `Peça cadastrada no estoque com saldo inicial de ${quantidade} unidade(s).`,
           usuario: currentUser ? currentUser.nome : 'Sistema',
           valorNovo: `R$ ${pieceData.precoVenda.toFixed(2)}`,
         },
@@ -472,7 +475,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'Cadastro de peça',
       `${newPiece.codigoInterno} - ${newPiece.nome}`,
       undefined,
-      `Preço: R$ ${newPiece.precoVenda.toFixed(2)} | Custo: R$ ${newPiece.custoAquisicao.toFixed(2)} | Status: ${newPiece.status}`
+      `Preço: R$ ${newPiece.precoVenda.toFixed(2)} | Custo: R$ ${newPiece.custoAquisicao.toFixed(2)} | Qtd: ${newPiece.quantidade} un. | Status: ${newPiece.status}`
     );
     return newPiece;
   };
@@ -480,7 +483,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Cadastro de Modelo com Múltiplas Peças Individuais
   const addBatchPieces = (
     basePiece: Omit<Piece, 'id' | 'codigoInterno' | 'historico' | 'tamanho'>,
-    variations: { tamanho: string; precoVenda?: number; custoAquisicao?: number }[]
+    variations: { tamanho: string; quantidade?: number; precoVenda?: number; custoAquisicao?: number }[]
   ): Piece[] => {
     const created: Piece[] = [];
     let currentPieces = [...pieces];
@@ -496,12 +499,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
       const nextCode = `FMP-${String(maxNum + 1).padStart(4, '0')}`;
+      const qtd = v.quantidade !== undefined ? Number(v.quantidade) : ((basePiece as any).quantidade ?? 1);
 
       const piece: Piece = {
         ...basePiece,
         id: 'peca_' + (Date.now() + index) + '_' + Math.random().toString(36).substring(2, 6),
         codigoInterno: nextCode,
         tamanho: v.tamanho,
+        quantidade: qtd,
         precoVenda: v.precoVenda ?? basePiece.precoVenda,
         custoAquisicao: v.custoAquisicao ?? basePiece.custoAquisicao,
         historico: [
@@ -509,7 +514,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             id: 'hist_' + (Date.now() + index),
             data: getCurrentDateTimeBR(),
             tipo: 'Cadastro',
-            descricao: `Peça individual criada a partir do modelo ${basePiece.nome} (${v.tamanho}).`,
+            descricao: `Peça individual criada a partir do modelo ${basePiece.nome} (${v.tamanho}) com ${qtd} un.`,
             usuario: currentUser ? currentUser.nome : 'Sistema',
             valorNovo: `R$ ${(v.precoVenda ?? basePiece.precoVenda).toFixed(2)}`,
           },
@@ -538,6 +543,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const newHistory = [...p.historico];
         const now = getCurrentDateTimeBR();
         const user = currentUser ? currentUser.nome : 'Sistema';
+
+        // Detectar alteração de quantidade em estoque
+        if (updates.quantidade !== undefined && updates.quantidade !== p.quantidade) {
+          newHistory.unshift({
+            id: 'hist_' + Date.now() + '_qtd',
+            data: now,
+            tipo: 'Edição',
+            descricao: `Estoque ajustado de ${p.quantidade ?? 0} para ${updates.quantidade} unidade(s).`,
+            usuario: user,
+            valorAnterior: p.quantidade,
+            valorNovo: updates.quantidade,
+          });
+          addAuditLog(
+            'Alteração de peça',
+            `${p.codigoInterno} - ${p.nome} (Estoque)`,
+            `${p.quantidade ?? 0} un.`,
+            `${updates.quantidade} un.`
+          );
+
+          // Se a quantidade for zerada e status era Disponível, atualiza para Vendida
+          if (updates.quantidade === 0 && (!updates.status || updates.status === 'Disponível')) {
+            updates.status = 'Vendida';
+          } else if (updates.quantidade > 0 && p.status === 'Vendida' && !updates.status) {
+            updates.status = 'Disponível';
+          }
+        }
 
         // Detectar alteração de preço
         if (updates.precoVenda !== undefined && updates.precoVenda !== p.precoVenda) {
@@ -625,6 +656,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clienteWhatsapp,
     canalVenda,
     tipoVenda,
+    itensVenda,
     pecasSelecionadas,
     desconto,
     formaPagamento,
@@ -640,7 +672,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clienteWhatsapp?: string;
     canalVenda: SalesChannel;
     tipoVenda: SaleType;
-    pecasSelecionadas: Piece[];
+    itensVenda?: { peca: Piece; quantidade: number }[];
+    pecasSelecionadas?: Piece[];
     desconto: number;
     formaPagamento: PaymentMethod;
     observacoes?: string;
@@ -650,37 +683,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     primeiroVencimento?: string;
     intervaloDias?: number;
   }) => {
-    if (pecasSelecionadas.length === 0) {
+    // Normalizar itens recebidos (com suporte a quantidade por peça)
+    const normalizedItems: { peca: Piece; quantidade: number }[] =
+      itensVenda && itensVenda.length > 0
+        ? itensVenda
+        : (pecasSelecionadas || []).map((p) => ({ peca: p, quantidade: 1 }));
+
+    if (normalizedItems.length === 0) {
       return { success: false, message: 'Nenhuma peça foi selecionada para a venda.' };
     }
 
-    // Validar status das peças
-    const pecasIndisponiveis = pecasSelecionadas.filter((p) => {
-      const pieceCurrent = pieces.find((item) => item.id === p.id);
-      if (!pieceCurrent) return true;
-      // Permitida se for disponível OU se for reservada pelo mesmo cliente
-      if (pieceCurrent.status === 'Disponível') return false;
+    // Validar status e estoque disponível de cada peça
+    for (const item of normalizedItems) {
+      const pieceCurrent = pieces.find((p) => p.id === item.peca.id);
+      if (!pieceCurrent) {
+        return { success: false, message: `Peça ${item.peca.codigoInterno} não encontrada no cadastro.` };
+      }
+
+      // Se estiver reservada, validar se é do mesmo cliente
       if (pieceCurrent.status === 'Reservada') {
         const res = reservations.find(
           (r) => r.pecaId === pieceCurrent.id && r.status === 'Ativa'
         );
-        if (res && clienteId && res.clienteId === clienteId) {
-          return false; // É a reserva deste mesmo cliente
+        if (!res || !clienteId || res.clienteId !== clienteId) {
+          return {
+            success: false,
+            message: `A peça ${pieceCurrent.codigoInterno} está reservada para outro cliente.`,
+          };
         }
+      } else if (pieceCurrent.status !== 'Disponível') {
+        return {
+          success: false,
+          message: `A peça ${pieceCurrent.codigoInterno} (${pieceCurrent.nome}) não está disponível para venda (Status: ${pieceCurrent.status}).`,
+        };
       }
-      return true;
-    });
 
-    if (pecasIndisponiveis.length > 0) {
-      return {
-        success: false,
-        message: `As seguintes peças não estão disponíveis para venda: ${pecasIndisponiveis
-          .map((p) => `${p.codigoInterno} (${p.status})`)
-          .join(', ')}`,
-      };
+      // Validar saldo em estoque
+      const saldoDisponivel = pieceCurrent.quantidade ?? 1;
+      if (saldoDisponivel < item.quantidade) {
+        return {
+          success: false,
+          message: `Saldo insuficiente para ${pieceCurrent.codigoInterno} - ${pieceCurrent.nome}. Em estoque: ${saldoDisponivel} un., solicitado: ${item.quantidade} un.`,
+        };
+      }
     }
 
-    const valorProdutos = pecasSelecionadas.reduce((acc, p) => acc + p.precoVenda, 0);
+    const valorProdutos = normalizedItems.reduce(
+      (acc, item) => acc + item.peca.precoVenda * item.quantidade,
+      0
+    );
     const valorFinal = Math.max(0, valorProdutos - desconto);
     const numeroVenda = getNextSaleNumber();
     const dataHora = getCurrentDateTimeBR();
@@ -757,15 +808,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clienteWhatsapp,
       canalVenda,
       tipoVenda,
-      itens: pecasSelecionadas.map((p) => ({
-        pecaId: p.id,
-        codigoInterno: p.codigoInterno,
-        nome: p.nome,
-        categoria: p.categoria,
-        tamanho: p.tamanho,
-        precoUnitario: p.precoVenda,
-        custoUnitario: p.custoAquisicao,
-        foto: p.fotoPrincipal,
+      itens: normalizedItems.map((item) => ({
+        pecaId: item.peca.id,
+        codigoInterno: item.peca.codigoInterno,
+        nome: item.peca.nome,
+        categoria: item.peca.categoria,
+        tamanho: item.peca.tamanho,
+        quantidade: item.quantidade,
+        precoUnitario: item.peca.precoVenda,
+        custoUnitario: item.peca.custoAquisicao,
+        foto: item.peca.fotoPrincipal,
       })),
       valorProdutos,
       desconto,
@@ -781,19 +833,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       parcelas: tipoVenda === 'Parcelada' ? parcelas : undefined,
     };
 
-    // 1. Atualizar status de cada peça para Vendida + histórico
+    // 1. Atualizar estoque e status de cada peça
     setPieces((prev) =>
       prev.map((p) => {
-        if (pecasSelecionadas.some((sel) => sel.id === p.id)) {
+        const itemVendido = normalizedItems.find((it) => it.peca.id === p.id);
+        if (itemVendido) {
+          const saldoAtual = p.quantidade ?? 1;
+          const novaQuantidade = Math.max(0, saldoAtual - itemVendido.quantidade);
+          const novoStatus: PieceStatus = novaQuantidade === 0 ? 'Vendida' : p.status;
+
           return {
             ...p,
-            status: 'Vendida',
+            quantidade: novaQuantidade,
+            status: novoStatus,
             historico: [
               {
                 id: 'hist_' + Date.now() + '_' + p.id,
                 data: dataHora,
                 tipo: 'Venda',
-                descricao: `Venda ${numeroVenda} (${canalVenda}) para ${newSale.clienteNome}.`,
+                descricao: `Venda ${numeroVenda} (${canalVenda}) de ${itemVendido.quantidade} unidade(s) para ${newSale.clienteNome}. Estoque restante: ${novaQuantidade} un.`,
                 usuario: usuarioResponsavel,
                 valorNovo: `R$ ${p.precoVenda.toFixed(2)}`,
               },
@@ -805,10 +863,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
     );
 
-    // 2. Se existia reserva para alguma das peças, marca a reserva como concluída em venda
+    // 2. Se existia reserva para alguma das peças vendidas por completo, marca reserva como concluída
     setReservations((prev) =>
       prev.map((r) => {
-        if (pecasSelecionadas.some((sel) => sel.id === r.pecaId) && r.status === 'Ativa') {
+        if (normalizedItems.some((it) => it.peca.id === r.pecaId) && r.status === 'Ativa') {
           return { ...r, status: 'Concluída em Venda' };
         }
         return r;
@@ -823,7 +881,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'Criação de venda',
       `Venda ${numeroVenda} (${canalVenda})`,
       undefined,
-      `Total: R$ ${valorFinal.toFixed(2)} | Cliente: ${newSale.clienteNome} | Peças: ${pecasSelecionadas.map((p) => p.codigoInterno).join(', ')}`,
+      `Total: R$ ${valorFinal.toFixed(2)} | Cliente: ${newSale.clienteNome} | Peças: ${normalizedItems.map((it) => `${it.peca.codigoInterno} (${it.quantidade}x)`).join(', ')}`,
       observacoes
     );
 
@@ -863,23 +921,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
     );
 
-    // 2. Retornar peças para "Disponível"
-    const pieceIds = sale.itens.map((i) => i.pecaId);
+    // 2. Retornar peças para estoque (restituindo quantidade)
     setPieces((prev) =>
       prev.map((p) => {
-        if (pieceIds.includes(p.id)) {
+        const itemCancelado = sale.itens.find((i) => i.pecaId === p.id);
+        if (itemCancelado) {
+          const qtdEstorno = itemCancelado.quantidade || 1;
+          const novaQuantidade = (p.quantidade ?? 0) + qtdEstorno;
+          const novoStatus = p.status === 'Vendida' ? 'Disponível' : p.status;
+
           return {
             ...p,
-            status: 'Disponível',
+            quantidade: novaQuantidade,
+            status: novoStatus,
             historico: [
               {
                 id: 'hist_' + Date.now() + '_' + p.id,
                 data: now,
                 tipo: 'Cancelamento de Venda',
-                descricao: `Venda ${sale.numeroVenda} cancelada. Motivo: ${motivo}. Peça retornada ao estoque disponível.`,
+                descricao: `Venda ${sale.numeroVenda} cancelada. Motivo: ${motivo}. Estorno de ${qtdEstorno} unidade(s). Saldo atual: ${novaQuantidade} un.`,
                 usuario: user,
-                valorAnterior: 'Vendida',
-                valorNovo: 'Disponível',
+                valorAnterior: p.status,
+                valorNovo: novoStatus,
               },
               ...p.historico,
             ],
@@ -895,10 +958,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       `Venda ${sale.numeroVenda}`,
       'Concluída',
       'Cancelada',
-      `Motivo: ${motivo}. Peças retornadas ao estoque: ${sale.itens.map((i) => i.codigoInterno).join(', ')}`
+      `Motivo: ${motivo}. Peças retornadas ao estoque: ${sale.itens.map((i) => `${i.codigoInterno} (${i.quantidade || 1} un.)`).join(', ')}`
     );
 
-    return { success: true, message: `Venda ${sale.numeroVenda} cancelada com sucesso. Peças retornaram ao estoque disponível.` };
+    return { success: true, message: `Venda ${sale.numeroVenda} cancelada com sucesso. Peças e quantidades retornaram ao estoque.` };
   };
 
   // Devolução Parcial ou Total de Peças
@@ -912,20 +975,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const now = getCurrentDateTimeBR();
     const user = currentUser ? currentUser.nome : 'Administrador';
 
-    // 1. Atualizar status de cada peça devolvida
+    // 1. Atualizar estoque de cada peça devolvida
     setPieces((prev) =>
       prev.map((p) => {
         const itemDev = pecasDevolvidas.find((d) => d.pecaId === p.id);
         if (itemDev) {
+          const itemVenda = sale.itens.find((i) => i.pecaId === p.id);
+          const qtdDevolvida = itemVenda?.quantidade || 1;
+          const novaQuantidade = (p.quantidade ?? 0) + qtdDevolvida;
+
           return {
             ...p,
+            quantidade: novaQuantidade,
             status: itemDev.novoStatus,
             historico: [
               {
                 id: 'hist_' + Date.now() + '_' + p.id,
                 data: now,
                 tipo: 'Devolução',
-                descricao: `Devolução referente à venda ${sale.numeroVenda}. Motivo: ${itemDev.motivo}. Novo status: ${itemDev.novoStatus}.`,
+                descricao: `Devolução de ${qtdDevolvida} unidade(s) referente à venda ${sale.numeroVenda}. Motivo: ${itemDev.motivo}. Novo status: ${itemDev.novoStatus}. Saldo atual: ${novaQuantidade} un.`,
                 usuario: user,
                 valorAnterior: p.status,
                 valorNovo: itemDev.novoStatus,

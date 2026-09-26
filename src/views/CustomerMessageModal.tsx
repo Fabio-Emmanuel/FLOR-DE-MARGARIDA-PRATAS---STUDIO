@@ -55,12 +55,14 @@ export const CustomerMessageModal: React.FC<CustomerMessageModalProps> = ({
 
     // Lista de joias
     const listaJoias = sale.itens
-      .map(
-        (item, idx) =>
-          `${idx + 1}. *${item.nome}* (${item.codigoInterno})${
-            item.tamanho ? ` - Tam: ${item.tamanho}` : ''
-          } - ${formatCurrency(item.precoUnitario)}`
-      )
+      .map((item, idx) => {
+        const qtd = item.quantidade || 1;
+        const qtdStr = qtd > 1 ? `${qtd}x ` : '';
+        const subtotalStr = qtd > 1 ? ` (Total: ${formatCurrency(item.precoUnitario * qtd)})` : '';
+        return `${idx + 1}. *${item.nome}* (${item.codigoInterno})${
+          item.tamanho ? ` - Tam: ${item.tamanho}` : ''
+        } - ${qtdStr}${formatCurrency(item.precoUnitario)}${subtotalStr}`;
+      })
       .join('\n');
 
     if (activeType === 'compra') {

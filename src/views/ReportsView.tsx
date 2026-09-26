@@ -43,9 +43,9 @@ export const ReportsView: React.FC = () => {
       receitaTotal += s.valorFinal;
       s.itens.forEach((item) => {
         const peca = pieces.find((p) => p.id === item.pecaId);
-        if (peca) {
-          custoTotal += peca.custoAquisicao;
-        }
+        const custoUnit = item.custoUnitario || peca?.custoAquisicao || 0;
+        const qtd = item.quantidade || 1;
+        custoTotal += custoUnit * qtd;
       });
     });
 
@@ -63,8 +63,9 @@ export const ReportsView: React.FC = () => {
         if (!map[i.nome]) {
           map[i.nome] = { nome: i.nome, categoria: i.categoria, qtd: 0, receita: 0 };
         }
-        map[i.nome].qtd += 1;
-        map[i.nome].receita += i.precoUnitario;
+        const itemQtd = i.quantidade || 1;
+        map[i.nome].qtd += itemQtd;
+        map[i.nome].receita += i.precoUnitario * itemQtd;
       });
     });
     return Object.values(map).sort((a, b) => b.qtd - a.qtd);
@@ -303,7 +304,9 @@ export const ReportsView: React.FC = () => {
                     <td className="p-3 text-stone-500">{s.dataHora}</td>
                     <td className="p-3 font-medium">{s.clienteNome}</td>
                     <td className="p-3">{s.canalVenda}</td>
-                    <td className="p-3">{s.itens.length} joia(s)</td>
+                    <td className="p-3">
+                      {s.itens.reduce((acc, i) => acc + (i.quantidade || 1), 0)} un. ({s.itens.length} modelo{s.itens.length > 1 ? 's' : ''})
+                    </td>
                     <td className="p-3">{s.tipoVenda} ({s.formaPagamento})</td>
                     <td className="p-3 font-bold text-right text-stone-900">{formatCurrency(s.valorFinal)}</td>
                   </tr>

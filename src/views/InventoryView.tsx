@@ -70,7 +70,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [formCategoria, setFormCategoria] = useState('Anéis');
   const [formTipoPrata, setFormTipoPrata] = useState<SilverType>('Prata 925');
   const [formTamanho, setFormTamanho] = useState('');
-  const [formPesoGramas, setFormPesoGramas] = useState<number | ''>('');
+  const [formQuantidade, setFormQuantidade] = useState<number>(1);
   const [formFotoPrincipal, setFormFotoPrincipal] = useState('');
   const [formDescricao, setFormDescricao] = useState('');
   const [formColecao, setFormColecao] = useState('');
@@ -86,6 +86,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [batchColecao, setBatchColecao] = useState('');
   const [batchCusto, setBatchCusto] = useState<number | ''>('');
   const [batchPreco, setBatchPreco] = useState<number | ''>('');
+  const [batchQuantidadePorTamanho, setBatchQuantidadePorTamanho] = useState<number>(1);
   const [batchFoto, setBatchFoto] = useState('');
   const [batchDescricao, setBatchDescricao] = useState('');
   const [batchTamanhosInput, setBatchTamanhosInput] = useState('Aro 14, Aro 16, Aro 18, Aro 20');
@@ -173,7 +174,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       categoria: formCategoria,
       tipoPrata: formTipoPrata,
       tamanho: formTamanho.trim() || undefined,
-      pesoGramas: formPesoGramas ? Number(formPesoGramas) : undefined,
+      quantidade: formQuantidade ? Math.max(1, Number(formQuantidade)) : 1,
       fotoPrincipal: formFotoPrincipal.trim() || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
       descricao: formDescricao.trim() || 'Joia legítima em prata.',
       colecaoModelo: formColecao.trim() || undefined,
@@ -194,7 +195,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setFormCategoria('Anéis');
     setFormTipoPrata('Prata 925');
     setFormTamanho('');
-    setFormPesoGramas('');
+    setFormQuantidade(1);
     setFormFotoPrincipal('');
     setFormDescricao('');
     setFormColecao('');
@@ -221,6 +222,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
     const variations = tamanhos.map((tam) => ({
       tamanho: tam,
+      quantidade: batchQuantidadePorTamanho ? Math.max(1, Number(batchQuantidadePorTamanho)) : 1,
       precoVenda: Number(batchPreco),
       custoAquisicao: Number(batchCusto),
     }));
@@ -230,6 +232,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         nome: batchModeloNome.trim(),
         categoria: batchCategoria,
         tipoPrata: batchTipoPrata,
+        quantidade: batchQuantidadePorTamanho || 1,
         fotoPrincipal: batchFoto.trim() || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
         descricao: batchDescricao.trim() || `Modelo de ${batchModeloNome.trim()} em Prata.`,
         colecaoModelo: batchColecao.trim() || batchModeloNome.trim(),
@@ -244,6 +247,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setIsBatchAddOpen(false);
     setBatchModeloNome('');
     setBatchTamanhosInput('Aro 14, Aro 16, Aro 18, Aro 20');
+    setBatchQuantidadePorTamanho(1);
     setBatchCusto('');
     setBatchPreco('');
     setBatchFoto('');
@@ -259,7 +263,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       categoria: editingPiece.categoria,
       tipoPrata: editingPiece.tipoPrata,
       tamanho: editingPiece.tamanho,
-      pesoGramas: editingPiece.pesoGramas,
+      quantidade: editingPiece.quantidade !== undefined ? Number(editingPiece.quantidade) : 1,
       precoVenda: editingPiece.precoVenda,
       custoAquisicao: editingPiece.custoAquisicao,
       localizacaoFisica: editingPiece.localizacaoFisica,
@@ -494,9 +498,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {piece.tamanho}
                       </span>
                     )}
-                    {piece.pesoGramas && (
-                      <span className="text-stone-400">{piece.pesoGramas}g</span>
-                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-xs font-bold flex items-center gap-1 ${
+                        (piece.quantidade ?? 1) > 0
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-stone-100 text-stone-400'
+                      }`}
+                      title={`Estoque disponível: ${piece.quantidade ?? 0} unidades`}
+                    >
+                      📦 {piece.quantidade ?? 1} {(piece.quantidade ?? 1) === 1 ? 'unidade' : 'unidades'}
+                    </span>
                     {piece.localizacaoFisica && (
                       <span className="text-stone-400 text-[11px] truncate max-w-[120px]" title={piece.localizacaoFisica}>
                         📍 {piece.localizacaoFisica}
@@ -575,6 +586,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <th className="p-3.5">Categoria</th>
                   <th className="p-3.5">Prata</th>
                   <th className="p-3.5">Tamanho</th>
+                  <th className="p-3.5">Estoque</th>
                   <th className="p-3.5">Preço Venda</th>
                   <th className="p-3.5">Custo</th>
                   <th className="p-3.5">Status</th>
@@ -606,6 +618,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <td className="p-3.5 text-stone-600">{piece.categoria}</td>
                     <td className="p-3.5 font-medium text-stone-700">{piece.tipoPrata}</td>
                     <td className="p-3.5 text-stone-700">{piece.tamanho || '-'}</td>
+                    <td className="p-3.5">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold ${
+                        (piece.quantidade ?? 1) > 0
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-stone-100 text-stone-500'
+                      }`}>
+                        {piece.quantidade ?? 1} un.
+                      </span>
+                    </td>
                     <td className="p-3.5 font-bold text-stone-900">{formatCurrency(piece.precoVenda)}</td>
                     <td className="p-3.5 text-stone-500">{formatCurrency(piece.custoAquisicao)}</td>
                     <td className="p-3.5">
@@ -790,16 +811,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Peso em gramas (informativo)
+                Quantidade em Estoque (Unidades) *
               </label>
               <input
                 type="number"
-                step="0.1"
-                placeholder="Ex: 2.8"
-                value={formPesoGramas}
-                onChange={(e) => setFormPesoGramas(e.target.value ? parseFloat(e.target.value) : '')}
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
+                min="1"
+                placeholder="Ex: 5"
+                value={formQuantidade}
+                onChange={(e) => setFormQuantidade(e.target.value ? parseInt(e.target.value, 10) : 1)}
+                required
+                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
               />
+              <span className="text-[10px] text-stone-400 mt-0.5 block">
+                Quantas unidades dessa peça você possui para venda
+              </span>
             </div>
 
             <div>
@@ -1000,6 +1025,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               />
             </div>
 
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Quantidade por Tamanho (Unidades) *
+              </label>
+              <input
+                type="number"
+                min="1"
+                placeholder="Ex: 1"
+                value={batchQuantidadePorTamanho}
+                onChange={(e) => setBatchQuantidadePorTamanho(e.target.value ? parseInt(e.target.value, 10) : 1)}
+                required
+                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
+              />
+              <span className="text-[10px] text-stone-400 mt-0.5 block">
+                Quantas unidades de cada tamanho serão geradas
+              </span>
+            </div>
+
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-stone-700 mb-1">
                 Tamanhos a Gerar (separados por vírgula) *
@@ -1115,6 +1158,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   value={editingPiece.tamanho || ''}
                   onChange={(e) => setEditingPiece({ ...editingPiece, tamanho: e.target.value })}
                   className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Quantidade em Estoque (Unidades) *
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editingPiece.quantidade ?? 1}
+                  onChange={(e) =>
+                    setEditingPiece({
+                      ...editingPiece,
+                      quantidade: e.target.value === '' ? 0 : parseInt(e.target.value, 10),
+                    })
+                  }
+                  required
+                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
                 />
               </div>
 

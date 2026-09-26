@@ -262,10 +262,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
                     <td className="p-3.5">
                       <div className="text-xs font-medium text-stone-800">
-                        {sale.itens.length} joia(s)
+                        {sale.itens.reduce((acc, i) => acc + (i.quantidade || 1), 0)} peça(s) ({sale.itens.length} modelo{sale.itens.length > 1 ? 's' : ''})
                       </div>
-                      <div className="text-[11px] text-stone-400 truncate max-w-[200px]" title={sale.itens.map(i => i.nome).join(', ')}>
-                        {sale.itens.map((i) => i.nome).join(', ')}
+                      <div className="text-[11px] text-stone-400 truncate max-w-[200px]" title={sale.itens.map(i => `${i.quantidade && i.quantidade > 1 ? `${i.quantidade}x ` : ''}${i.nome}`).join(', ')}>
+                        {sale.itens.map((i) => `${i.quantidade && i.quantidade > 1 ? `${i.quantidade}x ` : ''}${i.nome}`).join(', ')}
                       </div>
                     </td>
 
@@ -438,7 +438,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
             {/* Lista de Joias da Venda */}
             <div className="space-y-2">
               <div className="font-bold text-stone-800 uppercase tracking-wider text-xs">
-                Joias Adquiridas ({selectedSaleDetails.itens.length})
+                Joias Adquiridas ({selectedSaleDetails.itens.reduce((acc, i) => acc + (i.quantidade || 1), 0)} un. / {selectedSaleDetails.itens.length} modelo(s))
               </div>
               <div className="border border-stone-200 rounded-xl divide-y divide-stone-100 overflow-hidden bg-white">
                 {selectedSaleDetails.itens.map((item) => (
@@ -458,8 +458,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           </span>
                           <span className="text-xs sm:text-sm font-semibold text-stone-900">{item.nome}</span>
                         </div>
-                        <div className="text-[11px] text-stone-400 mt-0.5">
-                          {item.categoria} {item.tamanho ? `• Tam: ${item.tamanho}` : ''}
+                        <div className="text-[11px] text-stone-400 mt-0.5 flex flex-wrap items-center gap-2">
+                          <span>{item.categoria} {item.tamanho ? `• Tam: ${item.tamanho}` : ''}</span>
+                          <span className="text-stone-700 font-semibold bg-stone-100 px-1.5 py-0.2 rounded text-[10px]">
+                            {item.quantidade || 1} {item.quantidade === 1 ? 'unidade' : 'unidades'}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -467,8 +470,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     <div className="flex items-center gap-3">
                       <div className="text-right">
                         <div className="text-xs sm:text-sm font-bold text-stone-900">
-                          {formatCurrency(item.precoUnitario)}
+                          {formatCurrency(item.precoUnitario * (item.quantidade || 1))}
                         </div>
+                        {(item.quantidade || 1) > 1 && (
+                          <div className="text-[10px] text-stone-400">
+                            {item.quantidade}x {formatCurrency(item.precoUnitario)}
+                          </div>
+                        )}
                       </div>
 
                       {/* Ação de Devolução Individual da Peça */}

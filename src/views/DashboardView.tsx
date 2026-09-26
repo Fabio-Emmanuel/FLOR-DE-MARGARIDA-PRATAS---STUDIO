@@ -115,20 +115,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const ticketMedio = filteredSales.length > 0 ? valorTotalVendido / filteredSales.length : 0;
 
   // Métricas do Estoque
-  const pecasDisponiveis = pieces.filter((p) => p.status === 'Disponível').length;
-  const pecasReservadas = pieces.filter((p) => p.status === 'Reservada').length;
+  const unidadesDisponiveis = pieces
+    .filter((p) => p.status === 'Disponível')
+    .reduce((acc, p) => acc + (p.quantidade ?? 1), 0);
+  const unidadesReservadas = pieces
+    .filter((p) => p.status === 'Reservada')
+    .reduce((acc, p) => acc + (p.quantidade ?? 1), 0);
   const pecasVendidas = pieces.filter((p) => p.status === 'Vendida').length;
 
   const valorEstoqueCusto = useMemo(() => {
     return pieces
       .filter((p) => p.status === 'Disponível' || p.status === 'Reservada')
-      .reduce((acc, p) => acc + p.custoAquisicao, 0);
+      .reduce((acc, p) => acc + p.custoAquisicao * (p.quantidade ?? 1), 0);
   }, [pieces]);
 
   const valorEstoqueVendaPotencial = useMemo(() => {
     return pieces
       .filter((p) => p.status === 'Disponível' || p.status === 'Reservada')
-      .reduce((acc, p) => acc + p.precoVenda, 0);
+      .reduce((acc, p) => acc + p.precoVenda * (p.quantidade ?? 1), 0);
   }, [pieces]);
 
   // Dados para gráficos
@@ -158,7 +162,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const map: Record<string, number> = {};
     filteredSales.forEach((s) => {
       s.itens.forEach((item) => {
-        map[item.categoria] = (map[item.categoria] || 0) + 1;
+        const itemQtd = item.quantidade || 1;
+        map[item.categoria] = (map[item.categoria] || 0) + itemQtd;
       });
     });
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
@@ -174,11 +179,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           if (!map[i.nome]) {
             map[i.nome] = { nome: i.nome, codigo: i.codigoInterno, qtd: 0, total: 0, foto: i.foto };
           }
-          map[i.nome].qtd += 1;
-          map[i.nome].total += i.precoUnitario;
+          const itemQtd = i.quantidade || 1;
+          map[i.nome].qtd += itemQtd;
+          map[i.nome].total += i.precoUnitario * itemQtd;
         });
       });
-    return Object.values(map).sort((a, b) => b.qtd - a.qtd).slice(0, 4);
+    return Object.values(map).sort((a, b) => b.qtd - a.qtd).slice(0, 5);
   }, [sales]);
 
   return (
@@ -341,12 +347,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Quantidade de Peças */}
         <div className="p-4 bg-stone-900 text-white rounded-2xl flex items-center justify-between">
           <div>
-            <div className="text-xs text-stone-400 font-medium uppercase tracking-wider">Peças em Prata</div>
-            <div className="text-xl font-bold mt-1">{pieces.length} joias no acervo</div>
+            <div className="text-xs text-stone-400 font-medium uppercase tracking-wider">Estoque em Prata</div>
+            <div className="text-xl font-bold mt-1">{unidadesDisponiveis} un. disponíveis ({pieces.length} modelos)</div>
             <div className="text-xs text-stone-400 mt-1 flex items-center gap-3">
-              <span className="text-emerald-400">● {pecasDisponiveis} Disponíveis</span>
-              <span className="text-amber-300">● {pecasReservadas} Reservadas</span>
-              <span className="text-stone-400">● {pecasVendidas} Vendidas</span>
+              <span className="text-emerald-400">● {unidadesDisponiveis} Disponíveis</span>
+              <span className="text-amber-300">● {unidadesReservadas} Reservadas</span>
+              <span className="text-stone-400">● {pecasVendidas} Esgotadas</span>
             </div>
           </div>
           <div className="p-3 bg-stone-800 rounded-xl text-stone-300">
