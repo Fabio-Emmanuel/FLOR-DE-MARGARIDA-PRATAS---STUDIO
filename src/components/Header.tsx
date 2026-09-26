@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
 import { Logo } from './Logo';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   Menu,
   PlusCircle,
@@ -98,6 +99,9 @@ export const Header: React.FC<HeaderProps> = ({
             <PlusCircle className="w-4 h-4 text-stone-200" />
             <span className="whitespace-nowrap">Registrar Venda</span>
           </button>
+
+          {/* Botão de Instalação PWA / iOS */}
+          <PWAInstallButton variant="header" />
 
           {/* Divisor */}
           <div className="h-6 w-px bg-stone-200 mx-1 hidden sm:block" />

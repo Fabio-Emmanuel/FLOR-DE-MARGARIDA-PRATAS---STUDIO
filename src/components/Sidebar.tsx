@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
 import { Logo } from './Logo';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   LayoutDashboard,
   ShoppingBag,
@@ -177,6 +178,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
+
+      {/* Instalação do App / Guia iOS */}
+      <div className="px-3 py-2 border-t border-stone-100">
+        <PWAInstallButton variant="sidebar" />
+      </div>
 
       {/* Rodapé do Menu: Informações da Loja */}
       <div className="p-4 border-t border-stone-100 bg-stone-50/60">

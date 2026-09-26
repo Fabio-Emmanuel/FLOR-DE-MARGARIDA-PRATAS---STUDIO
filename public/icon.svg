@@ -1,0 +1,86 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <rect width="512" height="512" fill="#ffffff" />
+  
+  <g transform="translate(81.92, 81.92) scale(3.4816)">
+    <!-- Círculo com abertura para a haste floral à esquerda -->
+    <path
+      d="M 24 36 A 38 38 0 1 1 24 64"
+      stroke="#1c1917"
+      stroke-width="2.6"
+      stroke-linecap="round"
+      fill="none"
+    />
+
+    <!-- 3 pontos delicados no arco direito -->
+    <circle cx="90" cy="40" r="2.2" fill="#1c1917" />
+    <circle cx="91.5" cy="50" r="2.2" fill="#1c1917" />
+    <circle cx="90" cy="60" r="2.2" fill="#1c1917" />
+
+    <!-- Haste botânica da Margarida à esquerda -->
+    <path
+      d="M 23 68 C 21 54 18 42 16 38"
+      stroke="#1c1917"
+      stroke-width="2.6"
+      stroke-linecap="round"
+      fill="none"
+    />
+
+    <!-- Folhinhas da haste -->
+    <path
+      d="M 21 64 C 14 62 10 59 13 54 C 17 56 20 60 21 64 Z"
+      stroke="#1c1917"
+      stroke-width="2.0"
+      fill="none"
+    />
+    <path
+      d="M 20 61 C 25 57 28 53 26 49 C 22 52 20 57 20 61 Z"
+      stroke="#1c1917"
+      stroke-width="2.0"
+      fill="none"
+    />
+    <path
+      d="M 18 53 C 12 51 9 47 11 43 C 15 45 17 49 18 53 Z"
+      stroke="#1c1917"
+      stroke-width="2.0"
+      fill="none"
+    />
+    <path
+      d="M 17 50 C 22 47 24 43 23 39 C 19 42 17 46 17 50 Z"
+      stroke="#1c1917"
+      stroke-width="2.0"
+      fill="none"
+    />
+
+    <!-- Receptáculo da flor -->
+    <path
+      d="M 13.5 38 L 19.5 38 L 16.5 42 Z"
+      fill="#1c1917"
+    />
+
+    <!-- Pétalas da flor da margarida -->
+    <path
+      d="M 14 38 C 12 34 11 31 13 29 C 15 29 16 33 16.5 38 C 17 33 18 29 20 29 C 22 31 21 34 19 38"
+      stroke="#1c1917"
+      stroke-width="2.0"
+      stroke-linejoin="round"
+      fill="none"
+    />
+    <path
+      d="M 16.5 38 C 16.5 33 16.5 30 16.5 28"
+      stroke="#1c1917"
+      stroke-width="2.0"
+      stroke-linecap="round"
+      fill="none"
+    />
+
+    <!-- Letra M central moderna e refinada -->
+    <path
+      d="M 36 68 L 36 32 L 50 56 L 64 32 L 64 68"
+      stroke="#1c1917"
+      stroke-width="4.2"
+      stroke-linecap="round"
+      stroke-linejoin="miter"
+      fill="none"
+    />
+  </g>
+</svg>
