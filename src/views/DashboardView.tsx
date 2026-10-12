@@ -26,6 +26,7 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { Sale } from '../types';
+import { MonthlySummaryChart } from '../components/dashboard/MonthlySummaryChart';
 
 interface DashboardViewProps {
   onNavigate: (view: string) => void;
@@ -386,6 +387,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* GRÁFICO DE RESUMO MENSAL (RECEITA & UNIDADES VENDIDAS) */}
+      <MonthlySummaryChart sales={sales} />
 
       {/* SEÇÃO DE GRÁFICOS VISUAIS E CANAIS */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -4,6 +4,7 @@ import { Piece, PieceStatus, SilverType } from '../types';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { Modal } from '../components/common/Modal';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
+import { compressImageFile, JEWELRY_IMAGE_PRESETS } from '../utils/imageCompressor';
 import {
   formatCurrency,
   formatDateBR,
@@ -30,7 +31,25 @@ import {
   ChevronRight,
   ArrowUpDown,
   Tag,
+  Check,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
+  X,
+  Image as ImageIcon,
 } from 'lucide-react';
+
+// Helper para converter valores monetários digitados (suporta "129,90", "129.90", "R$ 120", etc.)
+function parseMoney(val: string | number | undefined, defaultVal = 0): number {
+  if (typeof val === 'number') return isNaN(val) ? defaultVal : val;
+  if (!val) return defaultVal;
+  const clean = String(val)
+    .replace(/[R$\s]/g, '')
+    .replace(/\.(?=\d{3})/g, '')
+    .replace(',', '.');
+  const num = parseFloat(clean);
+  return isNaN(num) ? defaultVal : num;
+}
 
 interface InventoryViewProps {
   onSellPiece: (piece: Piece) => void;
@@ -41,7 +60,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onSellPiece,
   onReservePiece,
 }) => {
-  const { pieces, categories, addPiece, addBatchPieces, updatePiece, deleteOrInactivatePiece, currentUser } = useApp();
+  const {
+    pieces,
+    categories,
+    addPiece,
+    addBatchPieces,
+    updatePiece,
+    deleteOrInactivatePiece,
+    deletePiece,
+    currentUser,
+  } = useApp();
 
   // Visualização Cards vs Tabela
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
@@ -75,8 +103,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [formFotoPrincipal, setFormFotoPrincipal] = useState('');
   const [formDescricao, setFormDescricao] = useState('');
   const [formColecao, setFormColecao] = useState('');
-  const [formCusto, setFormCusto] = useState<number | ''>('');
-  const [formPreco, setFormPreco] = useState<number | ''>('');
+  const [formCusto, setFormCusto] = useState<string | number>('');
+  const [formPreco, setFormPreco] = useState<string | number>('');
   const [formLocalizacao, setFormLocalizacao] = useState('');
   const [formObservacoes, setFormObservacoes] = useState('');
 
@@ -85,12 +113,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [batchCategoria, setBatchCategoria] = useState('Anéis');
   const [batchTipoPrata, setBatchTipoPrata] = useState<SilverType>('Prata 925');
   const [batchColecao, setBatchColecao] = useState('');
-  const [batchCusto, setBatchCusto] = useState<number | ''>('');
-  const [batchPreco, setBatchPreco] = useState<number | ''>('');
+  const [batchCusto, setBatchCusto] = useState<string | number>('');
+  const [batchPreco, setBatchPreco] = useState<string | number>('');
   const [batchQuantidadePorTamanho, setBatchQuantidadePorTamanho] = useState<number | ''>(1);
   const [batchFoto, setBatchFoto] = useState('');
   const [batchDescricao, setBatchDescricao] = useState('');
   const [batchTamanhosInput, setBatchTamanhosInput] = useState('Aro 14, Aro 16, Aro 18, Aro 20');
+
+  // Estados para exclusão, loading e feedback
+  const [deletingPiece, setDeletingPiece] = useState<Piece | null>(null);
+  const [isSavingPiece, setIsSavingPiece] = useState(false);
+  const [isProcessingImage, setIsProcessingImage] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [batchFormError, setBatchFormError] = useState<string | null>(null);
+  const [successNotification, setSuccessNotification] = useState<string | null>(null);
 
   // Lista única de tamanhos para filtro
   const allTamanhos = useMemo(() => {
@@ -148,47 +184,92 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return filteredPieces.slice(start, start + itemsPerPage);
   }, [filteredPieces, currentPage]);
 
-  // Upload de Imagem auxiliar (suporta arquivo ou URL)
-  const handleImageFileChange = (
+  // Upload e compressão de Imagem (redimensiona fotos do iPhone/computador evitando travamento)
+  const handleImageFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
     setter: (val: string) => void
   ) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          setter(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
+      setIsProcessingImage(true);
+      try {
+        const compressed = await compressImageFile(file, 480, 480, 0.65);
+        setter(compressed);
+      } catch (err) {
+        console.error('Erro ao comprimir imagem:', err);
+        setter(JEWELRY_IMAGE_PRESETS[0].url);
+      } finally {
+        setIsProcessingImage(false);
+      }
     }
   };
 
   // Salvar Peça Única
-  const handleCreateSinglePiece = (e: React.FormEvent) => {
+  const handleCreateSinglePiece = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formNome.trim() || !formCusto || !formPreco) return;
+    setFormError(null);
 
-    addPiece({
-      nome: formNome.trim(),
-      categoria: formCategoria,
-      tipoPrata: formTipoPrata,
-      tamanho: formTamanho.trim() || undefined,
-      quantidade: formQuantidade ? Math.max(1, Number(formQuantidade)) : 1,
-      fotoPrincipal: formFotoPrincipal.trim() || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
-      descricao: formDescricao.trim() || 'Joia legítima em prata.',
-      colecaoModelo: formColecao.trim() || undefined,
-      custoAquisicao: Number(formCusto),
-      precoVenda: Number(formPreco),
-      localizacaoFisica: formLocalizacao.trim() || undefined,
-      dataEntrada: getCurrentDateBR(),
-      observacoes: formObservacoes.trim() || undefined,
-      status: 'Disponível',
-    });
+    if (!formNome.trim()) {
+      setFormError('Por favor, informe o nome da joia.');
+      return;
+    }
 
-    setIsSingleAddOpen(false);
-    resetFormSingle();
+    // Normaliza números suportando vírgula e ponto (padrão brasileiro: "129,90", "129.90")
+    const precoNum = parseMoney(formPreco, -1);
+    if (precoNum <= 0) {
+      setFormError('Por favor, informe um Preço de Venda válido maior que zero (ex: 129,90 ou 130).');
+      return;
+    }
+
+    const custoNum = parseMoney(formCusto, 0);
+    if (custoNum < 0) {
+      setFormError('Por favor, informe um Custo de Aquisição válido (ex: 45,00 ou 0 se desconhecido).');
+      return;
+    }
+
+    if (isProcessingImage) {
+      setFormError('Aguarde a foto da joia terminar de ser processada antes de salvar.');
+      return;
+    }
+
+    setIsSavingPiece(true);
+    try {
+      const qtd = formQuantidade !== '' && formQuantidade !== undefined
+        ? Math.max(1, parseInt(String(formQuantidade), 10) || 1)
+        : 1;
+
+      const catMatch = JEWELRY_IMAGE_PRESETS.find(
+        (p) => p.categoria.toLowerCase() === formCategoria.toLowerCase()
+      );
+      const defaultImg = catMatch ? catMatch.url : JEWELRY_IMAGE_PRESETS[0].url;
+
+      const created = addPiece({
+        nome: formNome.trim(),
+        categoria: formCategoria,
+        tipoPrata: formTipoPrata,
+        tamanho: formTamanho.trim() || undefined,
+        quantidade: qtd,
+        fotoPrincipal: formFotoPrincipal.trim() || defaultImg,
+        descricao: formDescricao.trim() || `Peça legítima em ${formTipoPrata}.`,
+        colecaoModelo: formColecao.trim() || undefined,
+        custoAquisicao: custoNum,
+        precoVenda: precoNum,
+        localizacaoFisica: formLocalizacao.trim() || undefined,
+        dataEntrada: getCurrentDateBR(),
+        observacoes: formObservacoes.trim() || undefined,
+        status: 'Disponível',
+      });
+
+      setIsSingleAddOpen(false);
+      resetFormSingle();
+      setSuccessNotification(`✨ Peça ${created.codigoInterno} (${created.nome}) cadastrada com sucesso no estoque!`);
+      setTimeout(() => setSuccessNotification(null), 5000);
+    } catch (err: any) {
+      console.error('Erro ao cadastrar peça:', err);
+      setFormError(err?.message || 'Ocorreu um erro ao salvar a peça. Verifique os dados e tente novamente.');
+    } finally {
+      setIsSavingPiece(false);
+    }
   };
 
   const resetFormSingle = () => {
@@ -204,12 +285,30 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setFormPreco('');
     setFormLocalizacao('');
     setFormObservacoes('');
+    setFormError(null);
   };
 
   // Salvar Lote por Modelo
   const handleCreateBatchPieces = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!batchModeloNome.trim() || !batchCusto || !batchPreco) return;
+    setBatchFormError(null);
+
+    if (!batchModeloNome.trim()) {
+      setBatchFormError('Por favor, informe o nome do modelo.');
+      return;
+    }
+
+    const precoNum = parseMoney(batchPreco, -1);
+    if (precoNum <= 0) {
+      setBatchFormError('Por favor, informe um Preço de Venda válido (ex: 139,00).');
+      return;
+    }
+
+    const custoNum = parseMoney(batchCusto, 0);
+    if (custoNum < 0) {
+      setBatchFormError('Por favor, informe um Custo de Aquisição válido.');
+      return;
+    }
 
     const tamanhos = batchTamanhosInput
       .split(',')
@@ -217,41 +316,54 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       .filter(Boolean);
 
     if (tamanhos.length === 0) {
-      alert('Informe ao menos um tamanho para gerar as peças individuais.');
+      setBatchFormError('Informe ao menos um tamanho para gerar as peças individuais.');
       return;
     }
 
     const variations = tamanhos.map((tam) => ({
       tamanho: tam,
       quantidade: batchQuantidadePorTamanho ? Math.max(1, Number(batchQuantidadePorTamanho)) : 1,
-      precoVenda: Number(batchPreco),
-      custoAquisicao: Number(batchCusto),
+      precoVenda: precoNum,
+      custoAquisicao: custoNum,
     }));
 
-    addBatchPieces(
-      {
-        nome: batchModeloNome.trim(),
-        categoria: batchCategoria,
-        tipoPrata: batchTipoPrata,
-        quantidade: batchQuantidadePorTamanho ? Math.max(1, Number(batchQuantidadePorTamanho)) : 1,
-        fotoPrincipal: batchFoto.trim() || 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
-        descricao: batchDescricao.trim() || `Modelo de ${batchModeloNome.trim()} em Prata.`,
-        colecaoModelo: batchColecao.trim() || batchModeloNome.trim(),
-        custoAquisicao: Number(batchCusto),
-        precoVenda: Number(batchPreco),
-        dataEntrada: getCurrentDateBR(),
-        status: 'Disponível',
-      },
-      variations
-    );
+    try {
+      const catMatch = JEWELRY_IMAGE_PRESETS.find(
+        (p) => p.categoria.toLowerCase() === batchCategoria.toLowerCase()
+      );
+      const defaultImg = catMatch ? catMatch.url : JEWELRY_IMAGE_PRESETS[0].url;
 
-    setIsBatchAddOpen(false);
-    setBatchModeloNome('');
-    setBatchTamanhosInput('Aro 14, Aro 16, Aro 18, Aro 20');
-    setBatchQuantidadePorTamanho(1);
-    setBatchCusto('');
-    setBatchPreco('');
-    setBatchFoto('');
+      const created = addBatchPieces(
+        {
+          nome: batchModeloNome.trim(),
+          categoria: batchCategoria,
+          tipoPrata: batchTipoPrata,
+          quantidade: batchQuantidadePorTamanho ? Math.max(1, Number(batchQuantidadePorTamanho)) : 1,
+          fotoPrincipal: batchFoto.trim() || defaultImg,
+          descricao: batchDescricao.trim() || `Modelo ${batchModeloNome.trim()} em ${batchTipoPrata}.`,
+          colecaoModelo: batchColecao.trim() || batchModeloNome.trim(),
+          custoAquisicao: custoNum,
+          precoVenda: precoNum,
+          dataEntrada: getCurrentDateBR(),
+          status: 'Disponível',
+        },
+        variations
+      );
+
+      setIsBatchAddOpen(false);
+      setBatchModeloNome('');
+      setBatchTamanhosInput('Aro 14, Aro 16, Aro 18, Aro 20');
+      setBatchQuantidadePorTamanho(1);
+      setBatchCusto('');
+      setBatchPreco('');
+      setBatchFoto('');
+      setBatchFormError(null);
+      setSuccessNotification(`✨ Lote gerado com sucesso: ${created.length} peças individuais cadastradas!`);
+      setTimeout(() => setSuccessNotification(null), 5000);
+    } catch (err: any) {
+      console.error('Erro ao gerar lote:', err);
+      setBatchFormError(err?.message || 'Erro ao gerar peças do modelo. Verifique os dados e tente novamente.');
+    }
   };
 
   // Salvar Edição de Peça
@@ -259,20 +371,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     e.preventDefault();
     if (!editingPiece) return;
 
+    const precoVendaNum = parseMoney(editingPiece.precoVenda, 0);
+    const custoAquisicaoNum = parseMoney(editingPiece.custoAquisicao, 0);
+
     updatePiece(editingPiece.id, {
       nome: editingPiece.nome,
       categoria: editingPiece.categoria,
       tipoPrata: editingPiece.tipoPrata,
       tamanho: editingPiece.tamanho,
-      quantidade: editingPiece.quantidade !== undefined ? Number(editingPiece.quantidade) : 1,
-      precoVenda: editingPiece.precoVenda,
-      custoAquisicao: editingPiece.custoAquisicao,
+      quantidade: editingPiece.quantidade !== undefined ? Math.max(0, Number(editingPiece.quantidade) || 0) : 1,
+      precoVenda: precoVendaNum,
+      custoAquisicao: custoAquisicaoNum,
       localizacaoFisica: editingPiece.localizacaoFisica,
       status: editingPiece.status,
       descricao: editingPiece.descricao,
       observacoes: editingPiece.observacoes,
     });
 
+    setSuccessNotification(`✨ Alterações salvas na peça ${editingPiece.codigoInterno}!`);
+    setTimeout(() => setSuccessNotification(null), 4000);
     setEditingPiece(null);
   };
 
@@ -315,6 +432,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Banner de Notificação de Sucesso */}
+      {successNotification && (
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl flex items-center justify-between text-xs sm:text-sm font-medium shadow-xs animate-in fade-in duration-200">
+          <div className="flex items-center gap-2">
+            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{successNotification}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessNotification(null)}
+            className="text-emerald-600 hover:text-emerald-900 text-xs font-bold px-2 py-1 cursor-pointer"
+            title="Fechar"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Barra de Filtros e Busca */}
       <div className="p-4 bg-white rounded-2xl border border-stone-200 shadow-xs space-y-3">
@@ -562,10 +697,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setEditingPiece(piece)}
-                    className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors"
+                    className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
                     title="Editar Peça"
                   >
                     <Edit className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeletingPiece(piece)}
+                    className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                    title="Excluir Peça do Estoque"
+                  >
+                    <Trash2 className="w-4 h-4" />
                   </button>
 
                   {piece.status === 'Disponível' && (
@@ -663,10 +807,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setEditingPiece(piece)}
-                          className="p-1.5 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100"
+                          className="p-1.5 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
                           title="Editar"
                         >
                           <Edit className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingPiece(piece)}
+                          className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="Excluir Peça"
+                        >
+                          <Trash2 className="w-4 h-4" />
                         </button>
                         {piece.status === 'Disponível' && (
                           <button
@@ -764,12 +916,33 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       {/* MODAL: CADASTRO DE PEÇA ÚNICA */}
       <Modal
         isOpen={isSingleAddOpen}
-        onClose={() => setIsSingleAddOpen(false)}
+        onClose={() => {
+          if (!isSavingPiece) {
+            setIsSingleAddOpen(false);
+            setFormError(null);
+          }
+        }}
         title="Cadastrar Nova Peça Individual"
         subtitle="O sistema gerará automaticamente um código interno único (ex: FMP-XXXX)"
         maxWidth="2xl"
       >
         <form onSubmit={handleCreateSinglePiece} className="space-y-4">
+          {/* Mensagem de Erro de Validação */}
+          {formError && (
+            <div className="p-3.5 bg-rose-50 border border-rose-200/90 text-rose-800 rounded-xl flex items-start gap-2.5 text-xs sm:text-sm animate-in fade-in duration-150">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="flex-1 font-medium">{formError}</div>
+              <button
+                type="button"
+                onClick={() => setFormError(null)}
+                className="text-rose-500 hover:text-rose-800 cursor-pointer"
+                title="Fechar alerta"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-stone-700 mb-1">
@@ -779,9 +952,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 type="text"
                 placeholder="Ex: Anel Solitário Zircônia Aurora"
                 value={formNome}
-                onChange={(e) => setFormNome(e.target.value)}
+                onChange={(e) => {
+                  setFormNome(e.target.value);
+                  if (formError) setFormError(null);
+                }}
                 required
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
+                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900"
               />
             </div>
 
@@ -900,24 +1076,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </div>
                 </div>
                 <span className="text-[11px] text-stone-500 block">
-                  Quantas unidades dessa peça você possui para venda (use os botões + e − ou digite qualquer número)
+                  Quantas unidades dessa peça você possui para venda
                 </span>
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Custo Fixo de Aquisição (R$) *
+                Custo de Aquisição (R$)
               </label>
               <input
-                type="number"
-                step="0.01"
-                placeholder="Ex: 45.00"
+                type="text"
+                inputMode="decimal"
+                placeholder="Ex: 45,00"
                 value={formCusto}
-                onChange={(e) => setFormCusto(e.target.value ? parseFloat(e.target.value) : '')}
-                required
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-semibold"
+                onChange={(e) => {
+                  setFormCusto(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-semibold focus:outline-none focus:ring-2 focus:ring-stone-900"
               />
+              <span className="text-[10px] text-stone-400 mt-0.5 block">
+                Valor que você pagou na peça (opcional, pode ser 0)
+              </span>
             </div>
 
             <div>
@@ -925,14 +1106,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 Preço de Venda (R$) *
               </label>
               <input
-                type="number"
-                step="0.01"
-                placeholder="Ex: 139.00"
+                type="text"
+                inputMode="decimal"
+                placeholder="Ex: 139,90"
                 value={formPreco}
-                onChange={(e) => setFormPreco(e.target.value ? parseFloat(e.target.value) : '')}
+                onChange={(e) => {
+                  setFormPreco(e.target.value);
+                  if (formError) setFormError(null);
+                }}
                 required
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
+                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold focus:outline-none focus:ring-2 focus:ring-stone-900"
               />
+              <span className="text-[10px] text-stone-400 mt-0.5 block">
+                Valor final de venda para o cliente
+              </span>
             </div>
 
             <div>
@@ -961,21 +1148,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Foto Principal (URL ou Carregar Arquivo)
-              </label>
-              <div className="flex gap-2">
+            {/* Upload e Foto da Peça */}
+            <div className="sm:col-span-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-stone-700">
+                  Foto Principal da Joia
+                </label>
+                {isProcessingImage && (
+                  <span className="text-xs text-amber-700 flex items-center gap-1 font-medium animate-pulse">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Otimizando foto...
+                  </span>
+                )}
+              </div>
+
+              <div className="flex gap-2 items-center">
                 <input
                   type="text"
-                  placeholder="Cole o link da foto ou use o botão de anexo ao lado"
+                  placeholder="Link da imagem ou anexe um arquivo pelo botão ao lado"
                   value={formFotoPrincipal}
                   onChange={(e) => setFormFotoPrincipal(e.target.value)}
                   className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
                 />
-                <label className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5">
+                <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0">
                   <Upload className="w-4 h-4" />
-                  <span>Foto</span>
+                  <span>Anexar Foto</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -983,6 +1180,59 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     onChange={(e) => handleImageFileChange(e, setFormFotoPrincipal)}
                   />
                 </label>
+              </div>
+
+              {/* Pré-visualização da Imagem Selecionada */}
+              {formFotoPrincipal && (
+                <div className="flex items-center gap-3 p-2 bg-stone-50 border border-stone-200 rounded-xl">
+                  <img
+                    src={formFotoPrincipal}
+                    alt="Pré-visualização"
+                    className="w-12 h-12 object-cover rounded-lg border border-stone-300 shrink-0"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src = JEWELRY_IMAGE_PRESETS[0].url;
+                    }}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <span className="text-xs font-semibold text-stone-800 block truncate">
+                      Foto pronta para o cadastro
+                    </span>
+                    <span className="text-[11px] text-stone-500">
+                      Será exibida no catálogo e nos cartões
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFormFotoPrincipal('')}
+                    className="text-xs text-rose-600 hover:text-rose-800 font-semibold px-2 py-1 rounded-lg hover:bg-rose-50 cursor-pointer"
+                  >
+                    Remover
+                  </button>
+                </div>
+              )}
+
+              {/* Atalhos com Fotos Prontas de Joias em Prata 925 */}
+              <div className="pt-1">
+                <span className="text-[11px] font-semibold text-stone-500 block mb-1.5">
+                  Ou clique para selecionar uma foto de referência de joia em prata:
+                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {JEWELRY_IMAGE_PRESETS.slice(0, 6).map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setFormFotoPrincipal(preset.url)}
+                      className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all flex items-center gap-1 cursor-pointer ${
+                        formFotoPrincipal === preset.url
+                          ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                          : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      <ImageIcon className="w-3 h-3 text-stone-400" />
+                      <span>{preset.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -1003,16 +1253,36 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-stone-100">
             <button
               type="button"
-              onClick={() => setIsSingleAddOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded-xl"
+              disabled={isSavingPiece}
+              onClick={() => {
+                setIsSingleAddOpen(false);
+                setFormError(null);
+              }}
+              className="px-4 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded-xl cursor-pointer disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs"
+              disabled={isSavingPiece || isProcessingImage}
+              className="px-5 py-2.5 bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-2 cursor-pointer transition-all"
             >
-              Salvar Peça no Estoque
+              {isSavingPiece ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Salvando Peça no Estoque...</span>
+                </>
+              ) : isProcessingImage ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Otimizando Foto...</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" />
+                  <span>Salvar Peça no Estoque</span>
+                </>
+              )}
             </button>
           </div>
         </form>
@@ -1021,12 +1291,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       {/* MODAL: CADASTRO DE MODELO EM LOTE (MÚLTIPLAS PEÇAS INDIVIDUAIS) */}
       <Modal
         isOpen={isBatchAddOpen}
-        onClose={() => setIsBatchAddOpen(false)}
+        onClose={() => {
+          setIsBatchAddOpen(false);
+          setBatchFormError(null);
+        }}
         title="Cadastrar Modelo com Múltiplas Peças Individuais"
         subtitle="Gera automaticamente um código individual e controle próprio para cada tamanho"
         maxWidth="2xl"
       >
         <form onSubmit={handleCreateBatchPieces} className="space-y-4">
+          {batchFormError && (
+            <div className="p-3.5 bg-rose-50 border border-rose-200/90 text-rose-800 rounded-xl flex items-start gap-2.5 text-xs sm:text-sm animate-in fade-in duration-150">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="flex-1 font-medium">{batchFormError}</div>
+              <button
+                type="button"
+                onClick={() => setBatchFormError(null)}
+                className="text-rose-500 hover:text-rose-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 text-xs text-stone-600 leading-relaxed">
             Exemplo: Modelo <strong>Anel Solitário Aurora</strong> com tamanhos 16, 18 e 20 criará 3 peças independentes com seus respectivos códigos únicos (FMP-0010, FMP-0011, FMP-0012).
           </div>
@@ -1040,9 +1327,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 type="text"
                 placeholder="Ex: Anel Prata 925 Modelo Aurora"
                 value={batchModeloNome}
-                onChange={(e) => setBatchModeloNome(e.target.value)}
+                onChange={(e) => {
+                  setBatchModeloNome(e.target.value);
+                  if (batchFormError) setBatchFormError(null);
+                }}
                 required
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
+                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900"
               />
             </div>
 
@@ -1075,15 +1365,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Custo de Aquisição por Peça (R$) *
+                Custo de Aquisição por Peça (R$)
               </label>
               <input
-                type="number"
-                step="0.01"
-                placeholder="Ex: 42.00"
+                type="text"
+                inputMode="decimal"
+                placeholder="Ex: 42,00"
                 value={batchCusto}
-                onChange={(e) => setBatchCusto(e.target.value ? parseFloat(e.target.value) : '')}
-                required
+                onChange={(e) => setBatchCusto(e.target.value)}
                 className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-semibold"
               />
             </div>
@@ -1093,13 +1382,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 Preço de Venda por Peça (R$) *
               </label>
               <input
-                type="number"
-                step="0.01"
-                placeholder="Ex: 139.00"
+                type="text"
+                inputMode="decimal"
+                placeholder="Ex: 139,00"
                 value={batchPreco}
-                onChange={(e) => setBatchPreco(e.target.value ? parseFloat(e.target.value) : '')}
+                onChange={(e) => {
+                  setBatchPreco(e.target.value);
+                  if (batchFormError) setBatchFormError(null);
+                }}
                 required
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
+                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold focus:outline-none focus:ring-2 focus:ring-stone-900"
               />
             </div>
 
@@ -1185,7 +1477,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </div>
                 </div>
                 <span className="text-[11px] text-stone-500 block">
-                  Quantas unidades de cada tamanho serão geradas (use os botões + e − ou digite)
+                  Quantas unidades de cada tamanho serão geradas
                 </span>
               </div>
             </div>
@@ -1214,12 +1506,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="URL da foto"
+                  placeholder="URL da foto ou anexe um arquivo"
                   value={batchFoto}
                   onChange={(e) => setBatchFoto(e.target.value)}
                   className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
                 />
-                <label className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5">
+                <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0">
                   <Upload className="w-4 h-4" />
                   <span>Foto</span>
                   <input
@@ -1236,14 +1528,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-stone-100">
             <button
               type="button"
-              onClick={() => setIsBatchAddOpen(false)}
-              className="px-4 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded-xl"
+              onClick={() => {
+                setIsBatchAddOpen(false);
+                setBatchFormError(null);
+              }}
+              className="px-4 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded-xl cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs"
+              disabled={isProcessingImage}
+              className="px-5 py-2 bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs cursor-pointer"
             >
               Gerar Peças Individuais
             </button>
@@ -1251,59 +1547,62 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </form>
       </Modal>
 
-      {/* MODAL: EDIÇÃO DE PEÇA */}
+      {/* MODAL: EDIÇÃO DE PEÇA COM OPÇÃO DE EXCLUSÃO */}
       <Modal
         isOpen={!!editingPiece}
         onClose={() => setEditingPiece(null)}
         title={`Editar Peça ${editingPiece?.codigoInterno}`}
-        subtitle="Alterações de preço e status são gravadas automaticamente no histórico de auditoria."
+        subtitle="Alterações de preço e estoque são gravadas no histórico individual de auditoria."
         maxWidth="lg"
       >
         {editingPiece && (
           <form onSubmit={handleSaveEdit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Nome</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Nome da Joia *</label>
                 <input
                   type="text"
                   value={editingPiece.nome}
                   onChange={(e) => setEditingPiece({ ...editingPiece, nome: e.target.value })}
-                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
+                  required
+                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Preço Venda (R$)</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Preço Venda (R$) *</label>
                 <input
-                  type="number"
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
                   value={editingPiece.precoVenda}
                   onChange={(e) =>
-                    setEditingPiece({ ...editingPiece, precoVenda: parseFloat(e.target.value) || 0 })
+                    setEditingPiece({ ...editingPiece, precoVenda: e.target.value as any })
                   }
-                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold"
+                  required
+                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-bold focus:outline-none focus:ring-2 focus:ring-stone-900"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Custo Aquisição (R$)</label>
                 <input
-                  type="number"
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
                   value={editingPiece.custoAquisicao}
                   onChange={(e) =>
-                    setEditingPiece({ ...editingPiece, custoAquisicao: parseFloat(e.target.value) || 0 })
+                    setEditingPiece({ ...editingPiece, custoAquisicao: e.target.value as any })
                   }
-                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-semibold"
+                  className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 font-semibold focus:outline-none focus:ring-2 focus:ring-stone-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Tamanho</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Tamanho / Medida</label>
                 <input
                   type="text"
                   value={editingPiece.tamanho || ''}
                   onChange={(e) => setEditingPiece({ ...editingPiece, tamanho: e.target.value })}
+                  placeholder="Ex: Aro 16"
                   className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
                 />
               </div>
@@ -1394,7 +1693,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     </div>
                   </div>
                   <span className="text-[11px] text-stone-500 block">
-                    Ajuste o saldo físico em estoque (use os botões + e − ou digite qualquer número)
+                    Saldo disponível no estoque
                   </span>
                 </div>
               </div>
@@ -1417,7 +1716,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </select>
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">
                   Localização Física
                 </label>
@@ -1431,26 +1730,88 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
                 />
               </div>
+
+              {/* Foto da Peça na Edição */}
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block text-xs font-semibold text-stone-700">Foto da Peça</label>
+                <div className="flex gap-2 items-center">
+                  <input
+                    type="text"
+                    value={editingPiece.fotoPrincipal}
+                    onChange={(e) => setEditingPiece({ ...editingPiece, fotoPrincipal: e.target.value })}
+                    placeholder="URL da foto"
+                    className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
+                  />
+                  <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0">
+                    <Upload className="w-4 h-4" />
+                    <span>Trocar Foto</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) =>
+                        handleImageFileChange(e, (url) =>
+                          setEditingPiece({ ...editingPiece, fotoPrincipal: url })
+                        )
+                      }
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-stone-100">
+            {/* Rodapé da Edição com Botão de Excluir Peça */}
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-stone-100">
               <button
                 type="button"
-                onClick={() => setEditingPiece(null)}
-                className="px-4 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded-xl"
+                onClick={() => setDeletingPiece(editingPiece)}
+                className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Excluir peça do cadastro"
               >
-                Cancelar
+                <Trash2 className="w-4 h-4 text-rose-600" />
+                <span>Excluir Peça</span>
               </button>
-              <button
-                type="submit"
-                className="px-5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs"
-              >
-                Salvar Alterações
-              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPiece(null)}
+                  className="px-4 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded-xl cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs cursor-pointer transition-all"
+                >
+                  Salvar Alterações
+                </button>
+              </div>
             </div>
           </form>
         )}
       </Modal>
+
+      {/* DIÁLOGO DE CONFIRMAÇÃO DE EXCLUSÃO DE PEÇA */}
+      <ConfirmDialog
+        isOpen={!!deletingPiece}
+        onClose={() => setDeletingPiece(null)}
+        onConfirm={() => {
+          if (!deletingPiece) return;
+          const target = deletingPiece;
+          const res = deletePiece(target.id);
+          if (editingPiece?.id === target.id) {
+            setEditingPiece(null);
+          }
+          setDeletingPiece(null);
+          setSuccessNotification(res.message);
+          setTimeout(() => setSuccessNotification(null), 5000);
+        }}
+        title={`Excluir Peça ${deletingPiece?.codigoInterno}`}
+        message={`Deseja realmente excluir a joia "${deletingPiece?.nome}" (${deletingPiece?.codigoInterno})? Esta ação remove a peça do estoque. Se ela possuir vendas registradas, será inativada para manter a proteção do histórico contábil.`}
+        confirmButtonText="Sim, Excluir Peça"
+        confirmButtonVariant="danger"
+      />
     </div>
   );
 };

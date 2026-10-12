@@ -158,8 +158,53 @@ export const LoginView: React.FC = () => {
             </button>
           </form>
 
+          {/* Card Informativo com Credenciais de Demonstração / Acesso Rápido */}
+          <div className="mt-6 p-3.5 bg-stone-50 rounded-2xl border border-stone-200/90 text-left">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-stone-700">Contas de Acesso Cadastradas:</span>
+              <span className="text-[11px] font-mono text-stone-500 bg-stone-200/70 px-1.5 py-0.5 rounded">
+                Senha: pratas123
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setEmailOrUser('admin@flordemargarida.com.br');
+                  setSenha('pratas123');
+                }}
+                className="w-full text-left p-2 rounded-xl bg-white hover:bg-stone-100/80 border border-stone-200 transition-colors flex items-center justify-between text-xs cursor-pointer"
+              >
+                <div>
+                  <span className="font-semibold text-stone-800 block">Camila Margarida (Admin)</span>
+                  <span className="text-[11px] text-stone-500">admin@flordemargarida.com.br</span>
+                </div>
+                <span className="text-[10px] text-stone-600 font-semibold bg-stone-100 px-2 py-1 rounded-lg">
+                  Preencher
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEmailOrUser('gerencia@flordemargarida.com.br');
+                  setSenha('pratas123');
+                }}
+                className="w-full text-left p-2 rounded-xl bg-white hover:bg-stone-100/80 border border-stone-200 transition-colors flex items-center justify-between text-xs cursor-pointer"
+              >
+                <div>
+                  <span className="font-semibold text-stone-800 block">Fernanda Rocha (Gerência)</span>
+                  <span className="text-[11px] text-stone-500">gerencia@flordemargarida.com.br</span>
+                </div>
+                <span className="text-[10px] text-stone-600 font-semibold bg-stone-100 px-2 py-1 rounded-lg">
+                  Preencher
+                </span>
+              </button>
+            </div>
+          </div>
+
           {/* Rodapé do Card */}
-          <div className="mt-8 pt-4 border-t border-stone-100 text-center">
+          <div className="mt-6 pt-4 border-t border-stone-100 text-center">
             <p className="text-[11px] text-stone-400 flex items-center justify-center gap-1.5">
               <span>Controle de Estoque & Vendas</span>
               <span>•</span>

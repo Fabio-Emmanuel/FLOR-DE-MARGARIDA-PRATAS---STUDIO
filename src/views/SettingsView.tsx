@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { Logo } from '../components/Logo';
+import { DEFAULT_REMINDER_SETTINGS } from '../utils/reminderUtils';
+import { notificationService, NotificationPermissionStatus } from '../services/notificationService';
 import {
   Settings,
   Save,
@@ -15,6 +17,10 @@ import {
   RotateCcw,
   Sparkles,
   CheckCircle,
+  Bell,
+  Volume2,
+  VolumeX,
+  Check,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 
@@ -44,9 +50,36 @@ export const SettingsView: React.FC = () => {
   );
   const [diasReserva, setDiasReserva] = useState<number>(storeSettings.diasPadraoReserva ?? 3);
 
+  // Lembretes & Notificações Push
+  const initialReminder = storeSettings.reminderSettings || DEFAULT_REMINDER_SETTINGS;
+  const [reminderEnabled, setReminderEnabled] = useState(initialReminder.enabled);
+  const [reminderDaysInAdvance, setReminderDaysInAdvance] = useState(initialReminder.daysInAdvance);
+  const [reminderOnDueDay, setReminderOnDueDay] = useState(initialReminder.notifyOnDueDay);
+  const [reminderOverdue, setReminderOverdue] = useState(initialReminder.notifyOverdue);
+  const [reminderSound, setReminderSound] = useState(initialReminder.soundEnabled);
+  const [reminderInterval, setReminderInterval] = useState(initialReminder.autoCheckIntervalMinutes || 30);
+
+  const [permission, setPermission] = useState<NotificationPermissionStatus>(() =>
+    notificationService.getPermissionStatus()
+  );
+  const [testSent, setTestSent] = useState(false);
+
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [novaCategoria, setNovaCategoria] = useState('');
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+
+  const handleRequestPermission = async () => {
+    const res = await notificationService.requestPermission();
+    setPermission(res);
+  };
+
+  const handleTestNotification = async () => {
+    const sent = await notificationService.sendTestNotification(reminderSound);
+    if (sent) {
+      setTestSent(true);
+      setTimeout(() => setTestSent(false), 3500);
+    }
+  };
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,6 +93,14 @@ export const SettingsView: React.FC = () => {
       mensagemPadraoAgradecimento: mensagemAgradecimento.trim(),
       mensagemPadraoLembrete: (mensagemLembrete || '').trim(),
       diasPadraoReserva: Number(diasReserva) || 3,
+      reminderSettings: {
+        enabled: reminderEnabled,
+        daysInAdvance: Number(reminderDaysInAdvance) || 2,
+        notifyOnDueDay: reminderOnDueDay,
+        notifyOverdue: reminderOverdue,
+        soundEnabled: reminderSound,
+        autoCheckIntervalMinutes: Number(reminderInterval) || 30,
+      },
     });
 
     setSavedSuccess(true);
@@ -262,6 +303,142 @@ export const SettingsView: React.FC = () => {
                 onChange={(e) => setMensagemLembrete(e.target.value)}
                 className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
               />
+            </div>
+          </div>
+        </div>
+
+        {/* Bloco 4: Lembretes Automáticos & Notificações Push */}
+        <div className="p-5 bg-white rounded-2xl border border-stone-200 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-stone-900">
+              <Bell className="w-4 h-4 text-amber-700" />
+              <span>Lembretes Automáticos & Notificações Push no Navegador</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-stone-600">Ativar Lembretes:</span>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={reminderEnabled}
+                  onChange={(e) => setReminderEnabled(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-10 h-5 bg-stone-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-stone-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-stone-900"></div>
+              </label>
+            </div>
+          </div>
+
+          {/* Status da Permissão do Navegador */}
+          <div
+            className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              permission === 'granted'
+                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                : permission === 'denied'
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <div className="text-xs">
+              <strong className="block font-semibold">
+                Status no Navegador: {permission === 'granted' ? '🟢 Notificações Permitidas' : permission === 'denied' ? '🔴 Notificações Bloqueadas' : '🟡 Permissão Pendente'}
+              </strong>
+              <span className="text-[11px] opacity-85">
+                {permission === 'granted'
+                  ? 'O navegador enviará pop-ups na tela com o valor e vencimento de cada parcela.'
+                  : permission === 'denied'
+                  ? 'Notificações foram negadas pelo navegador. Acesse as permissões do site para desbloquear.'
+                  : 'Clique para autorizar o navegador a exibir alertas na sua área de trabalho/celular.'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {permission !== 'granted' ? (
+                <button
+                  type="button"
+                  onClick={handleRequestPermission}
+                  className="px-3 py-1.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shadow-xs"
+                >
+                  Autorizar Notificações
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleTestNotification}
+                  className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-xs"
+                >
+                  {testSent ? <Check className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  <span>{testSent ? 'Notificação enviada!' : 'Testar Notificação Push'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Configurações de Regra */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-1">
+            <div className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Dias de Antecedência
+              </label>
+              <select
+                value={reminderDaysInAdvance}
+                onChange={(e) => setReminderDaysInAdvance(Number(e.target.value))}
+                className="w-full text-xs p-2 rounded-lg border border-stone-300 bg-white text-stone-800 font-medium"
+              >
+                <option value={1}>1 dia antes do vencimento</option>
+                <option value={2}>2 dias antes (Padrão)</option>
+                <option value={3}>3 dias antes</option>
+                <option value={5}>5 dias antes</option>
+                <option value={7}>7 dias antes (1 semana)</option>
+              </select>
+            </div>
+
+            <div className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Checagem Automática
+              </label>
+              <select
+                value={reminderInterval}
+                onChange={(e) => setReminderInterval(Number(e.target.value))}
+                className="w-full text-xs p-2 rounded-lg border border-stone-300 bg-white text-stone-800 font-medium"
+              >
+                <option value={15}>A cada 15 minutos</option>
+                <option value={30}>A cada 30 minutos</option>
+                <option value={60}>A cada 1 hora</option>
+                <option value={120}>A cada 2 horas</option>
+              </select>
+            </div>
+
+            <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 flex flex-col justify-center space-y-2">
+              <label className="flex items-center gap-2 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={reminderOnDueDay}
+                  onChange={(e) => setReminderOnDueDay(e.target.checked)}
+                  className="rounded text-stone-900 border-stone-300"
+                />
+                <span className="font-semibold text-stone-800">Alertar no dia do vencimento</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={reminderOverdue}
+                  onChange={(e) => setReminderOverdue(e.target.checked)}
+                  className="rounded text-stone-900 border-stone-300"
+                />
+                <span className="font-semibold text-stone-800">Alertar parcelas vencidas</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={reminderSound}
+                  onChange={(e) => setReminderSound(e.target.checked)}
+                  className="rounded text-stone-900 border-stone-300"
+                />
+                <span className="font-semibold text-stone-800">Tocar sinal sonoro discreto</span>
+              </label>
             </div>
           </div>
         </div>

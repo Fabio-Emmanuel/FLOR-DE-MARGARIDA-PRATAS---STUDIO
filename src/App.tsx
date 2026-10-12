@@ -91,6 +91,8 @@ const MainAppContent: React.FC = () => {
           onOpenNewSale={() => handleOpenNewSale()}
           onNavigate={(view) => setCurrentView(view)}
           currentView={currentView}
+          onOpenMessageModal={handleOpenMessageModal}
+          onOpenReminderSettings={() => setCurrentView('parcelas')}
         />
 
         {/* Conteúdo Principal com Scroll */}

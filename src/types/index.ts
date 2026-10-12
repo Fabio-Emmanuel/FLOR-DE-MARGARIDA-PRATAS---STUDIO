@@ -202,6 +202,15 @@ export interface AuditLog {
   observacao?: string;
 }
 
+export interface ReminderSettings {
+  enabled: boolean;
+  daysInAdvance: number; // e.g. 2 dias antes
+  notifyOnDueDay: boolean; // no próprio dia do vencimento
+  notifyOverdue: boolean; // parcelas já vencidas
+  soundEnabled: boolean; // reproduzir toque discreto
+  autoCheckIntervalMinutes: number; // intervalo de checagem automática (minutos)
+}
+
 export interface StoreSettings {
   nomeLoja: string;
   cnpj?: string;
@@ -215,4 +224,5 @@ export interface StoreSettings {
   chavePix: string;
   bancoPix: string;
   titularPix?: string;
+  reminderSettings?: ReminderSettings;
 }

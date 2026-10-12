@@ -50,6 +50,7 @@ interface AppContextType {
   ) => Piece[];
   updatePiece: (id: string, updates: Partial<Piece>) => void;
   deleteOrInactivatePiece: (id: string, reason?: string) => void;
+  deletePiece: (id: string) => { success: boolean; message: string };
 
   // Clientes
   customers: Customer[];
@@ -238,41 +239,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : INITIAL_STORE_SETTINGS;
   });
 
+  // Função segura para persistência no LocalStorage com proteção contra estouro de cota
+  const safeSetItem = (key: string, value: string) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch (err) {
+      console.warn(`[LocalStorage] Erro ao gravar chave "${key}":`, err);
+      try {
+        // Aliviar histórico de auditoria se estiver grande
+        const logsStr = localStorage.getItem(STORAGE_KEYS.AUDIT_LOGS);
+        if (logsStr) {
+          const logs = JSON.parse(logsStr);
+          if (Array.isArray(logs) && logs.length > 15) {
+            localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(logs.slice(0, 10)));
+          }
+        }
+        localStorage.setItem(key, value);
+      } catch {
+        // Se ainda falhar por cota e for a lista de peças, previne crash sanitizando fotos base64 pesadas
+        if (key === STORAGE_KEYS.PIECES) {
+          try {
+            const parsed = JSON.parse(value);
+            if (Array.isArray(parsed)) {
+              const sanitized = parsed.map((p: Piece) => {
+                if (p.fotoPrincipal && p.fotoPrincipal.startsWith('data:image') && p.fotoPrincipal.length > 40000) {
+                  return {
+                    ...p,
+                    fotoPrincipal:
+                      'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
+                  };
+                }
+                return p;
+              });
+              localStorage.setItem(key, JSON.stringify(sanitized));
+            }
+          } catch {
+            // Fallback silencioso
+          }
+        }
+      }
+    }
+  };
+
   // Sincronização com LocalStorage
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
+    safeSetItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
   }, [currentUser]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+    safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(users));
   }, [users]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.PIECES, JSON.stringify(pieces));
+    safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(pieces));
   }, [pieces]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(categories));
+    safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(categories));
   }, [categories]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(customers));
+    safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(customers));
   }, [customers]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(sales));
+    safeSetItem(STORAGE_KEYS.SALES, JSON.stringify(sales));
   }, [sales]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(reservations));
+    safeSetItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(reservations));
   }, [reservations]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(auditLogs));
+    safeSetItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(auditLogs));
   }, [auditLogs]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(storeSettings));
+    safeSetItem(STORAGE_KEYS.SETTINGS, JSON.stringify(storeSettings));
   }, [storeSettings]);
 
   // Auditoria Helper
@@ -299,11 +342,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Gerador de código sequencial para peças FMP-0001, FMP-0002...
   const getNextPieceCode = (): string => {
     let maxNum = 0;
-    for (const p of pieces) {
-      const match = p.codigoInterno.match(/FMP-(\d+)/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxNum) maxNum = num;
+    if (Array.isArray(pieces)) {
+      for (const p of pieces) {
+        if (p && typeof p.codigoInterno === 'string') {
+          const match = p.codigoInterno.match(/FMP-(\d+)/);
+          if (match && match[1]) {
+            const num = parseInt(match[1], 10);
+            if (!isNaN(num) && num > maxNum) maxNum = num;
+          }
+        }
       }
     }
     const nextNum = maxNum + 1;
@@ -314,11 +361,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const getNextSaleNumber = (): string => {
     const year = new Date().getFullYear();
     let maxNum = 0;
-    for (const s of sales) {
-      const match = s.numeroVenda.match(/VND-\d{4}-(\d+)/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxNum) maxNum = num;
+    if (Array.isArray(sales)) {
+      for (const s of sales) {
+        if (s && typeof s.numeroVenda === 'string') {
+          const match = s.numeroVenda.match(/VND-\d{4}-(\d+)/);
+          if (match && match[1]) {
+            const num = parseInt(match[1], 10);
+            if (!isNaN(num) && num > maxNum) maxNum = num;
+          }
+        }
       }
     }
     const nextNum = maxNum + 1;
@@ -469,10 +520,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Peças
   const addPiece = (pieceData: Omit<Piece, 'id' | 'codigoInterno' | 'historico'>): Piece => {
     const codigoInterno = getNextPieceCode();
-    const quantidade = pieceData.quantidade !== undefined ? Number(pieceData.quantidade) : 1;
+    const quantidade = pieceData.quantidade !== undefined ? Math.max(1, Number(pieceData.quantidade) || 1) : 1;
+    const precoVenda = Number(pieceData.precoVenda) || 0;
+    const custoAquisicao = Number(pieceData.custoAquisicao) || 0;
+
     const newPiece: Piece = {
       ...pieceData,
       quantidade,
+      precoVenda,
+      custoAquisicao,
       id: 'peca_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       codigoInterno,
       historico: [
@@ -482,7 +538,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           tipo: 'Cadastro',
           descricao: `Peça cadastrada no estoque com saldo inicial de ${quantidade} unidade(s).`,
           usuario: currentUser ? currentUser.nome : 'Sistema',
-          valorNovo: `R$ ${pieceData.precoVenda.toFixed(2)}`,
+          valorNovo: `R$ ${precoVenda.toFixed(2)}`,
         },
       ],
     };
@@ -492,7 +548,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'Cadastro de peça',
       `${newPiece.codigoInterno} - ${newPiece.nome}`,
       undefined,
-      `Preço: R$ ${newPiece.precoVenda.toFixed(2)} | Custo: R$ ${newPiece.custoAquisicao.toFixed(2)} | Qtd: ${newPiece.quantidade} un. | Status: ${newPiece.status}`
+      `Preço: R$ ${precoVenda.toFixed(2)} | Custo: R$ ${custoAquisicao.toFixed(2)} | Qtd: ${newPiece.quantidade} un. | Status: ${newPiece.status}`
     );
     return newPiece;
   };
@@ -506,17 +562,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let currentPieces = [...pieces];
 
     variations.forEach((v, index) => {
-      // Calcular próximo código
+      // Calcular próximo código com segurança
       let maxNum = 0;
       for (const p of currentPieces) {
-        const match = p.codigoInterno.match(/FMP-(\d+)/);
-        if (match) {
-          const num = parseInt(match[1], 10);
-          if (num > maxNum) maxNum = num;
+        if (p && typeof p.codigoInterno === 'string') {
+          const match = p.codigoInterno.match(/FMP-(\d+)/);
+          if (match && match[1]) {
+            const num = parseInt(match[1], 10);
+            if (!isNaN(num) && num > maxNum) maxNum = num;
+          }
         }
       }
       const nextCode = `FMP-${String(maxNum + 1).padStart(4, '0')}`;
-      const qtd = v.quantidade !== undefined ? Number(v.quantidade) : ((basePiece as any).quantidade ?? 1);
+      const qtd = v.quantidade !== undefined ? Math.max(1, Number(v.quantidade) || 1) : Math.max(1, Number((basePiece as any).quantidade) || 1);
+      const precoVenda = Number(v.precoVenda ?? basePiece.precoVenda) || 0;
+      const custoAquisicao = Number(v.custoAquisicao ?? basePiece.custoAquisicao) || 0;
 
       const piece: Piece = {
         ...basePiece,
@@ -524,8 +584,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         codigoInterno: nextCode,
         tamanho: v.tamanho,
         quantidade: qtd,
-        precoVenda: v.precoVenda ?? basePiece.precoVenda,
-        custoAquisicao: v.custoAquisicao ?? basePiece.custoAquisicao,
+        precoVenda,
+        custoAquisicao,
         historico: [
           {
             id: 'hist_' + (Date.now() + index),
@@ -533,7 +593,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             tipo: 'Cadastro',
             descricao: `Peça individual criada a partir do modelo ${basePiece.nome} (${v.tamanho}) com ${qtd} un.`,
             usuario: currentUser ? currentUser.nome : 'Sistema',
-            valorNovo: `R$ ${(v.precoVenda ?? basePiece.precoVenda).toFixed(2)}`,
+            valorNovo: `R$ ${precoVenda.toFixed(2)}`,
           },
         ],
       };
@@ -640,6 +700,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'Inativa',
       observacoes: reason ? `Inativada: ${reason}` : 'Peça inativada no sistema.',
     });
+  };
+
+  const deletePiece = (id: string): { success: boolean; message: string } => {
+    const pieceToDelete = pieces.find((p) => p.id === id);
+    if (!pieceToDelete) {
+      return { success: false, message: 'Peça não encontrada no estoque.' };
+    }
+
+    // Verificar se a peça está vinculada a alguma venda ativa
+    const linkedSale = sales.find((s) =>
+      s.status !== 'Cancelada' && s.itens.some((it) => it.pecaId === id)
+    );
+
+    if (linkedSale) {
+      // Se a peça já foi vendida, inativa para proteger a contabilidade
+      updatePiece(id, {
+        status: 'Inativa',
+        observacoes: `Peça inativada em vez de excluída pois consta na venda ${linkedSale.numeroVenda}.`,
+      });
+      return {
+        success: true,
+        message: `A peça ${pieceToDelete.codigoInterno} possui vendas registradas (${linkedSale.numeroVenda}) e foi movida para o status "Inativa" para proteger o histórico financeiro.`,
+      };
+    }
+
+    // Se não há venda vinculada, exclui do estoque
+    setPieces((prev) => prev.filter((p) => p.id !== id));
+    addAuditLog(
+      'Exclusão de peça',
+      `${pieceToDelete.codigoInterno} - ${pieceToDelete.nome}`,
+      `Status: ${pieceToDelete.status} | Qtd: ${pieceToDelete.quantidade}`,
+      'Excluída do cadastro de estoque',
+      `Excluída por ${currentUser ? currentUser.nome : 'Administrador'}`
+    );
+
+    return {
+      success: true,
+      message: `Peça ${pieceToDelete.codigoInterno} (${pieceToDelete.nome}) excluída com sucesso.`,
+    };
   };
 
   // Clientes
@@ -1416,6 +1515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addBatchPieces,
         updatePiece,
         deleteOrInactivatePiece,
+        deletePiece,
 
         customers,
         addCustomer,

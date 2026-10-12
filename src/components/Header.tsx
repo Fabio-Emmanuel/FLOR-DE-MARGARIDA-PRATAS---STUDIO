@@ -2,6 +2,8 @@ import React from 'react';
 import { useApp } from '../context/AppContext';
 import { Logo } from './Logo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { NotificationBellPopover } from './reminders/NotificationBellPopover';
+import { Sale, Installment } from '../types';
 import {
   Menu,
   PlusCircle,
@@ -17,12 +19,16 @@ interface HeaderProps {
   onOpenNewSale: () => void;
   onNavigate: (view: string) => void;
   currentView: string;
+  onOpenMessageModal?: (sale: Sale, installment?: Installment) => void;
+  onOpenReminderSettings?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onToggleMobileMenu,
   onOpenNewSale,
   onNavigate,
+  onOpenMessageModal,
+  onOpenReminderSettings,
 }) => {
   const { currentUser, logout, sales, reservations } = useApp();
 
@@ -99,6 +105,19 @@ export const Header: React.FC<HeaderProps> = ({
             <PlusCircle className="w-4 h-4 text-stone-200" />
             <span className="whitespace-nowrap">Registrar Venda</span>
           </button>
+
+          {/* Botão Central de Notificações Push & Lembretes */}
+          <NotificationBellPopover
+            onNavigateToInstallments={() => onNavigate('parcelas')}
+            onOpenMessageModal={(sale, inst) => onOpenMessageModal && onOpenMessageModal(sale, inst)}
+            onOpenReminderSettings={() => {
+              if (onOpenReminderSettings) {
+                onOpenReminderSettings();
+              } else {
+                onNavigate('parcelas');
+              }
+            }}
+          />
 
           {/* Botão de Instalação PWA / iOS */}
           <PWAInstallButton variant="header" />

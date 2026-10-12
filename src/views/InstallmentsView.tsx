@@ -3,6 +3,9 @@ import { useApp } from '../context/AppContext';
 import { Sale, Installment, PaymentMethod } from '../types';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { Modal } from '../components/common/Modal';
+import { ReminderSettingsModal } from '../components/reminders/ReminderSettingsModal';
+import { useInstallmentReminders } from '../hooks/useInstallmentReminders';
+import { getInstallmentUrgency, getDaysUntilDue } from '../utils/reminderUtils';
 import {
   formatCurrency,
   formatDateBR,
@@ -21,6 +24,12 @@ import {
   User,
   DollarSign,
   CreditCard,
+  Bell,
+  Sparkles,
+  Settings,
+  Check,
+  Send,
+  Volume2,
 } from 'lucide-react';
 
 interface InstallmentsViewProps {
@@ -31,6 +40,27 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
   onOpenMessageModal,
 }) => {
   const { sales, payInstallment } = useApp();
+
+  const {
+    permission,
+    settings,
+    todayDueCount,
+    soonDueCount,
+    overdueCount,
+    totalAttentionCount,
+    isChecking,
+    checkAndNotify,
+    notifySingle,
+    sendTestNotification,
+    requestPermission,
+    updateSettings,
+    resetDailyNotifiedLog,
+  } = useInstallmentReminders();
+
+  const [isReminderSettingsOpen, setIsReminderSettingsOpen] = useState(false);
+  const [notifyingSingleId, setNotifyingSingleId] = useState<string | null>(null);
+  const [notifiedSingleSuccessId, setNotifiedSingleSuccessId] = useState<string | null>(null);
+  const [bulkFeedback, setBulkFeedback] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('Todos');
@@ -63,11 +93,20 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
       const isOverdue =
         parcela.status === 'Vencida' ||
         (parcela.status === 'Pendente' && isDateOverdue(parcela.dataVencimento));
+      const days = getDaysUntilDue(parcela.dataVencimento);
 
       // Filtro de Status
-      if (filterStatus === 'Pendente' && (parcela.status !== 'Pendente' || isOverdue)) return false;
-      if (filterStatus === 'Vencida' && !isOverdue) return false;
-      if (filterStatus === 'Paga' && parcela.status !== 'Paga') return false;
+      if (filterStatus === 'VenceHoje') {
+        if (parcela.status === 'Paga' || days !== 0) return false;
+      } else if (filterStatus === 'Proximas') {
+        if (parcela.status === 'Paga' || days < 0 || days > settings.daysInAdvance) return false;
+      } else if (filterStatus === 'Pendente' && (parcela.status !== 'Pendente' || isOverdue)) {
+        return false;
+      } else if (filterStatus === 'Vencida' && !isOverdue) {
+        return false;
+      } else if (filterStatus === 'Paga' && parcela.status !== 'Paga') {
+        return false;
+      }
 
       // Busca
       if (search.trim()) {
@@ -79,7 +118,27 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
 
       return true;
     });
-  }, [allInstallments, filterStatus, search]);
+  }, [allInstallments, filterStatus, search, settings.daysInAdvance]);
+
+  const handleTriggerBulkReminders = async () => {
+    const res = await checkAndNotify(true);
+    setBulkFeedback(
+      res.sentCount > 0
+        ? `✨ Sucesso: ${res.sentCount} notificação(ões) enviada(s) para o seu navegador!`
+        : `Nenhuma parcela pendente de lembrete no momento (${res.totalChecked} analisadas).`
+    );
+    setTimeout(() => setBulkFeedback(null), 4000);
+  };
+
+  const handleNotifySingleInstallment = async (sale: Sale, parcela: Installment) => {
+    setNotifyingSingleId(parcela.id);
+    const sent = await notifySingle(sale, parcela);
+    setNotifyingSingleId(null);
+    if (sent) {
+      setNotifiedSingleSuccessId(parcela.id);
+      setTimeout(() => setNotifiedSingleSuccessId(null), 2500);
+    }
+  };
 
   // Totais Resumo
   const totalRecebido = allInstallments
@@ -162,6 +221,124 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
         </div>
       </div>
 
+      {/* Painel do Sistema de Lembretes Automáticos & Notificações Push */}
+      <div className="p-4 sm:p-5 bg-gradient-to-r from-stone-900 to-stone-800 text-white rounded-2xl shadow-sm border border-stone-800 space-y-3.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-amber-300 shrink-0">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold text-sm sm:text-base text-white">
+                  Lembretes Automáticos de Vencimento
+                </h3>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold inline-flex items-center gap-1 ${
+                    permission === 'granted'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : permission === 'denied'
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                      : 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      permission === 'granted'
+                        ? 'bg-emerald-400'
+                        : permission === 'denied'
+                        ? 'bg-rose-400'
+                        : 'bg-amber-400'
+                    }`}
+                  />
+                  {permission === 'granted'
+                    ? 'Push Ativo no Navegador'
+                    : permission === 'denied'
+                    ? 'Push Bloqueado'
+                    : 'Push Requer Permissão'}
+                </span>
+              </div>
+              <p className="text-xs text-stone-300 mt-0.5">
+                Envio de notificações na tela do navegador para parcelas com vencimento hoje ou com {settings.daysInAdvance} dias de antecedência.
+              </p>
+            </div>
+          </div>
+
+          {/* Botões de Ação de Notificação */}
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+            {permission !== 'granted' && (
+              <button
+                type="button"
+                onClick={requestPermission}
+                className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-stone-900 rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer"
+              >
+                Autorizar Push no Navegador
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleTriggerBulkReminders}
+              disabled={isChecking}
+              className="px-3.5 py-1.5 bg-white text-stone-900 hover:bg-stone-100 rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              title="Escanear todas as parcelas e enviar notificações das que estão no prazo de aviso"
+            >
+              <Bell className="w-3.5 h-3.5 text-stone-900" />
+              <span>{isChecking ? 'Enviando...' : 'Disparar Notificações Agora'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={sendTestNotification}
+              className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-medium border border-white/20 flex items-center gap-1.5 transition-all cursor-pointer"
+              title="Disparar uma notificação push de teste agora"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <span className="hidden sm:inline">Testar Push</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsReminderSettingsOpen(true)}
+              className="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/20 transition-all cursor-pointer"
+              title="Configurar regras de antecedência e som"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Feedback de Envio em Massa */}
+        {bulkFeedback && (
+          <div className="p-2.5 bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 rounded-xl text-xs animate-in fade-in flex items-center gap-2">
+            <Check className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>{bulkFeedback}</span>
+          </div>
+        )}
+
+        {/* Mini Contadores de Alerta */}
+        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/10 text-xs">
+          <div className="bg-white/5 p-2 rounded-xl flex items-center justify-between">
+            <span className="text-stone-300 text-[11px]">Vencem Hoje:</span>
+            <span className={`font-bold ${todayDueCount > 0 ? 'text-amber-300' : 'text-stone-400'}`}>
+              {todayDueCount}
+            </span>
+          </div>
+          <div className="bg-white/5 p-2 rounded-xl flex items-center justify-between">
+            <span className="text-stone-300 text-[11px]">Próximos {settings.daysInAdvance} dias:</span>
+            <span className={`font-bold ${soonDueCount > 0 ? 'text-blue-300' : 'text-stone-400'}`}>
+              {soonDueCount}
+            </span>
+          </div>
+          <div className="bg-white/5 p-2 rounded-xl flex items-center justify-between">
+            <span className="text-stone-300 text-[11px]">Em atraso:</span>
+            <span className={`font-bold ${overdueCount > 0 ? 'text-rose-300' : 'text-stone-400'}`}>
+              {overdueCount}
+            </span>
+          </div>
+        </div>
+      </div>
+
       {/* Filtros */}
       <div className="p-4 bg-white rounded-2xl border border-stone-200 shadow-xs space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -183,7 +360,9 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
               className="w-full text-xs sm:text-sm p-2 rounded-xl border border-stone-300 bg-stone-50/50 text-stone-800 font-medium"
             >
               <option value="Todos">Todas as Parcelas</option>
-              <option value="Vencida">Vencidas (Atrasadas)</option>
+              <option value="VenceHoje">🔔 Vencem Hoje ({todayDueCount})</option>
+              <option value="Proximas">⏰ Próximas ao Vencimento ({soonDueCount})</option>
+              <option value="Vencida">⚠️ Vencidas em Atraso ({overdueCount})</option>
               <option value="Pendente">Pendentes (No Prazo)</option>
               <option value="Paga">Pagas (Quitadas)</option>
             </select>
@@ -211,6 +390,7 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
                 const isOverdue =
                   parcela.status === 'Vencida' ||
                   (parcela.status === 'Pendente' && isDateOverdue(parcela.dataVencimento));
+                const urgency = getInstallmentUrgency(parcela, settings.daysInAdvance);
 
                 return (
                   <tr
@@ -231,9 +411,21 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
                     </td>
 
                     <td className="p-3.5">
-                      <span className={`font-medium ${isOverdue ? 'text-rose-600 font-bold' : 'text-stone-700'}`}>
-                        {formatDateBR(parcela.dataVencimento)}
-                      </span>
+                      <div className="space-y-1">
+                        <span className={`font-medium ${isOverdue ? 'text-rose-600 font-bold' : 'text-stone-700'}`}>
+                          {formatDateBR(parcela.dataVencimento)}
+                        </span>
+                        {parcela.status !== 'Paga' && (
+                          <div>
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded-md border font-semibold inline-flex items-center gap-1 ${urgency.badgeClass}`}
+                            >
+                              {urgency.urgency === 'today' && <Bell className="w-2.5 h-2.5 shrink-0" />}
+                              {urgency.label}
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     </td>
 
                     <td className="p-3.5 font-bold text-stone-900">
@@ -265,11 +457,28 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
 
                     <td className="p-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        {/* Botão Gerar Mensagem */}
+                        {/* Botão Notificação Push no Navegador para esta parcela */}
+                        {parcela.status !== 'Paga' && (
+                          <button
+                            type="button"
+                            onClick={() => handleNotifySingleInstallment(sale, parcela)}
+                            disabled={notifyingSingleId === parcela.id}
+                            className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+                            title="Disparar notificação push desta parcela no navegador"
+                          >
+                            {notifiedSingleSuccessId === parcela.id ? (
+                              <Check className="w-4 h-4 text-emerald-600" />
+                            ) : (
+                              <Bell className="w-4 h-4" />
+                            )}
+                          </button>
+                        )}
+
+                        {/* Botão Gerar Mensagem WhatsApp */}
                         <button
                           type="button"
                           onClick={() => onOpenMessageModal(sale, parcela)}
-                          className="p-1.5 text-stone-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                          className="p-1.5 text-stone-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                           title="Gerar mensagem de lembrete ou cobrança para cliente"
                         >
                           <MessageSquare className="w-4 h-4" />
@@ -296,7 +505,7 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
               {filteredList.length === 0 && (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-xs text-stone-400">
-                    Nenhuma parcela ou carnê pendente encontrado.
+                    Nenhuma parcela ou carnê pendente encontrado com os filtros atuais.
                   </td>
                 </tr>
               )}
@@ -395,6 +604,18 @@ export const InstallmentsView: React.FC<InstallmentsViewProps> = ({
           </form>
         )}
       </Modal>
+
+      {/* MODAL: CONFIGURAÇÃO DE LEMBRETES & NOTIFICAÇÕES PUSH */}
+      <ReminderSettingsModal
+        isOpen={isReminderSettingsOpen}
+        onClose={() => setIsReminderSettingsOpen(false)}
+        settings={settings}
+        permission={permission}
+        onRequestPermission={requestPermission}
+        onUpdateSettings={updateSettings}
+        onSendTest={sendTestNotification}
+        onResetDailyLog={resetDailyNotifiedLog}
+      />
     </div>
   );
 };
