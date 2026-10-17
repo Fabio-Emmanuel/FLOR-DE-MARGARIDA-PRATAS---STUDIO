@@ -1,7 +1,7 @@
 {
-  "version": 3,
-  "lastModified": "2026-10-17T00:54:35.078Z",
-  "lastModifiedBy": "Gerente",
+  "version": 4,
+  "lastModified": "2026-10-17T00:54:45.754Z",
+  "lastModifiedBy": "Teste Admin",
   "pieces": [
     {
       "id": "fmp_cat_0001",
@@ -210,18 +210,6 @@
           "usuario": "Fernanda Rocha"
         }
       ]
-    },
-    {
-      "id": "test_piece_123",
-      "codigoInterno": "TEST-001",
-      "nome": "Peça de Teste para Exclusão",
-      "categoria": "Anéis",
-      "tipoPrata": "Prata 925",
-      "quantidade": 1,
-      "precoVenda": 100,
-      "custoAquisicao": 50,
-      "status": "Disponível",
-      "historico": []
     }
   ],
   "categories": [
@@ -276,5 +264,6 @@
     "mensagemPadraoAgradecimento": "Obrigada por escolher a Flor de Margarida Pratas! Suas joias foram embaladas com muito carinho e acompanham certificado de autenticidade da Prata 925.",
     "chavePix": "contato@flordemargaridapratas.com.br",
     "bancoPix": "Banco Inter / NuBank"
-  }
+  },
+  "deletedPieceIds": []
 }

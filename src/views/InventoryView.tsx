@@ -52,6 +52,12 @@ function parseMoney(val: string | number | undefined, defaultVal = 0): number {
   return isNaN(num) ? defaultVal : num;
 }
 
+export interface SizeVariationItem {
+  id: string;
+  tamanho: string;
+  quantidade: number | '';
+}
+
 interface InventoryViewProps {
   onSellPiece: (piece: Piece) => void;
   onReservePiece: (piece: Piece) => void;
@@ -111,6 +117,87 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [formPreco, setFormPreco] = useState<string | number>('');
   const [formLocalizacao, setFormLocalizacao] = useState('');
   const [formObservacoes, setFormObservacoes] = useState('');
+
+  // Grade de Múltiplos Tamanhos por Modelo (ex: Anéis com grade de aros 14, 16, 18, 20...)
+  const [hasMultipleSizes, setHasMultipleSizes] = useState(false);
+  const [sizeVariations, setSizeVariations] = useState<SizeVariationItem[]>([
+    { id: 'var_1', tamanho: 'Aro 14', quantidade: 1 },
+    { id: 'var_2', tamanho: 'Aro 16', quantidade: 1 },
+    { id: 'var_3', tamanho: 'Aro 18', quantidade: 1 },
+    { id: 'var_4', tamanho: 'Aro 20', quantidade: 1 },
+  ]);
+
+  // Cálculo dinâmico do total de peças do modelo (soma das quantidades individuais por tamanho)
+  const totalModelUnits = useMemo(() => {
+    if (!hasMultipleSizes) {
+      return formQuantidade !== '' ? Math.max(1, parseInt(String(formQuantidade), 10) || 1) : 1;
+    }
+    return sizeVariations.reduce((sum, item) => {
+      const q = item.quantidade !== '' ? Math.max(0, parseInt(String(item.quantidade), 10) || 0) : 0;
+      return sum + q;
+    }, 0);
+  }, [hasMultipleSizes, formQuantidade, sizeVariations]);
+
+  const addSizeVariationRow = (tamanhoSugestao?: string) => {
+    setSizeVariations((prev) => [
+      ...prev,
+      {
+        id: 'var_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
+        tamanho: tamanhoSugestao !== undefined ? tamanhoSugestao : (formCategoria === 'Anéis' ? 'Aro ' : ''),
+        quantidade: 1,
+      },
+    ]);
+  };
+
+  const removeSizeVariationRow = (id: string) => {
+    if (sizeVariations.length <= 1) {
+      setSizeVariations([{ id: 'var_' + Date.now(), tamanho: '', quantidade: 1 }]);
+      return;
+    }
+    setSizeVariations((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const updateSizeVariationTamanho = (id: string, tamanho: string) => {
+    setSizeVariations((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, tamanho } : item))
+    );
+  };
+
+  const updateSizeVariationQuantidade = (id: string, quantidade: number | '') => {
+    setSizeVariations((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, quantidade } : item))
+    );
+  };
+
+  const addQuickAro = (aroStr: string) => {
+    const emptyIdx = sizeVariations.findIndex((v) => !v.tamanho.trim());
+    if (emptyIdx !== -1) {
+      const updated = [...sizeVariations];
+      updated[emptyIdx] = { ...updated[emptyIdx], tamanho: aroStr };
+      setSizeVariations(updated);
+      return;
+    }
+    const existing = sizeVariations.find(
+      (v) => v.tamanho.trim().toLowerCase() === aroStr.toLowerCase()
+    );
+    if (existing) {
+      updateSizeVariationQuantidade(
+        existing.id,
+        (Number(existing.quantidade) || 0) + 1
+      );
+    } else {
+      addSizeVariationRow(aroStr);
+    }
+  };
+
+  const loadStandardAros = () => {
+    setSizeVariations([
+      { id: 'var_14', tamanho: 'Aro 14', quantidade: 1 },
+      { id: 'var_16', tamanho: 'Aro 16', quantidade: 1 },
+      { id: 'var_18', tamanho: 'Aro 18', quantidade: 1 },
+      { id: 'var_20', tamanho: 'Aro 20', quantidade: 1 },
+    ]);
+  };
 
   // Formulário Modelo com Lote de Peças Individuais
   const [batchModeloNome, setBatchModeloNome] = useState('');
@@ -238,14 +325,59 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
     setIsSavingPiece(true);
     try {
-      const qtd = formQuantidade !== '' && formQuantidade !== undefined
-        ? Math.max(1, parseInt(String(formQuantidade), 10) || 1)
-        : 1;
-
       const catMatch = JEWELRY_IMAGE_PRESETS.find(
         (p) => p.categoria.toLowerCase() === formCategoria.toLowerCase()
       );
       const defaultImg = catMatch ? catMatch.url : JEWELRY_IMAGE_PRESETS[0].url;
+
+      // Cadastro de modelo com múltiplos tamanhos individuais e soma de quantidades
+      if (hasMultipleSizes) {
+        const validVariations = sizeVariations
+          .map((v) => ({
+            tamanho: v.tamanho.trim(),
+            quantidade: v.quantidade !== '' ? Math.max(1, parseInt(String(v.quantidade), 10) || 1) : 1,
+          }))
+          .filter((v) => v.tamanho.length > 0);
+
+        if (validVariations.length === 0) {
+          setFormError('Por favor, adicione ao menos um tamanho e quantidade na grade do modelo.');
+          setIsSavingPiece(false);
+          return;
+        }
+
+        const totalItemsQtd = validVariations.reduce((sum, v) => sum + v.quantidade, 0);
+
+        const createdList = addBatchPieces(
+          {
+            nome: formNome.trim(),
+            categoria: formCategoria,
+            tipoPrata: formTipoPrata,
+            quantidade: 1,
+            fotoPrincipal: formFotoPrincipal.trim() || defaultImg,
+            descricao: formDescricao.trim() || `Modelo legítimo em ${formTipoPrata}.`,
+            colecaoModelo: formColecao.trim() || formNome.trim(),
+            custoAquisicao: custoNum,
+            precoVenda: precoNum,
+            localizacaoFisica: formLocalizacao.trim() || undefined,
+            dataEntrada: getCurrentDateBR(),
+            observacoes: formObservacoes.trim() || undefined,
+            status: 'Disponível',
+          },
+          validVariations
+        );
+
+        setIsSingleAddOpen(false);
+        resetFormSingle();
+        setSuccessNotification(
+          `✨ Modelo "${formNome.trim()}" cadastrado com sucesso! Total de ${totalItemsQtd} joias adicionadas ao estoque distribuídas em ${createdList.length} tamanhos (${createdList.map((c) => `${c.codigoInterno} [${c.tamanho}]`).join(', ')}).`
+        );
+        setTimeout(() => setSuccessNotification(null), 6000);
+        return;
+      }
+
+      const qtd = formQuantidade !== '' && formQuantidade !== undefined
+        ? Math.max(1, parseInt(String(formQuantidade), 10) || 1)
+        : 1;
 
       const created = addPiece({
         nome: formNome.trim(),
@@ -282,6 +414,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setFormTipoPrata('Prata 925');
     setFormTamanho('');
     setFormQuantidade(1);
+    setHasMultipleSizes(false);
+    setSizeVariations([
+      { id: 'var_1', tamanho: 'Aro 14', quantidade: 1 },
+      { id: 'var_2', tamanho: 'Aro 16', quantidade: 1 },
+      { id: 'var_3', tamanho: 'Aro 18', quantidade: 1 },
+      { id: 'var_4', tamanho: 'Aro 20', quantidade: 1 },
+    ]);
     setFormFotoPrincipal('');
     setFormDescricao('');
     setFormColecao('');
@@ -418,7 +557,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           <button
             type="button"
             onClick={async () => {
-              const res = await syncWithServer(true);
+              const res = await syncWithServer(true, true);
               setSuccessNotification(res.message);
               setTimeout(() => setSuccessNotification(null), 4000);
             }}
@@ -1022,97 +1161,385 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Tamanho ou Medida
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: Aro 16, 45 cm, 18 cm"
-                value={formTamanho}
-                onChange={(e) => setFormTamanho(e.target.value)}
-                className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
-              />
+            {/* Seletor / Alternador: Peça Única vs Grade de Múltiplos Tamanhos */}
+            <div className="sm:col-span-2 pt-1 pb-1">
+              <div className="p-3.5 bg-stone-50 border border-stone-200/90 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className={`p-2 rounded-xl shrink-0 mt-0.5 transition-colors ${
+                    hasMultipleSizes ? 'bg-amber-700 text-white shadow-xs' : 'bg-stone-200 text-stone-700'
+                  }`}>
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-xs sm:text-sm font-bold text-stone-900">
+                        Grade de Múltiplos Tamanhos deste Modelo
+                      </h4>
+                      {formCategoria === 'Anéis' && (
+                        <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 rounded-full border border-amber-200">
+                          Recomendado para Anéis
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-stone-500 mt-0.5">
+                      {hasMultipleSizes
+                        ? 'Defina o tamanho e a quantidade de cada variação. O sistema somará o total de unidades do modelo automaticamente!'
+                        : 'Ative caso esta mesma joia tenha diferentes aros ou medidas em estoque com quantidades individuais.'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !hasMultipleSizes;
+                    setHasMultipleSizes(next);
+                    if (next && sizeVariations.length === 0) {
+                      loadStandardAros();
+                    }
+                  }}
+                  className={`self-start sm:self-auto px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                    hasMultipleSizes
+                      ? 'bg-amber-700 hover:bg-amber-800 text-white shadow-xs'
+                      : 'bg-white hover:bg-stone-100 text-stone-800 border border-stone-300'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{hasMultipleSizes ? 'Grade Ativada ✓' : 'Ativar Grade por Tamanho'}</span>
+                </button>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Quantidade em Estoque (Unidades) *
-              </label>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center rounded-xl border border-stone-300 bg-white overflow-hidden shadow-xs focus-within:border-stone-500 focus-within:ring-2 focus-within:ring-stone-200">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFormQuantidade((prev) => Math.max(1, (Number(prev) || 1) - 1))
-                      }
-                      className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
-                      aria-label="Diminuir quantidade"
-                      title="Diminuir"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      min="1"
-                      placeholder="1"
-                      value={formQuantidade}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (val === '') {
-                          setFormQuantidade('');
-                        } else {
-                          const parsed = parseInt(val, 10);
-                          setFormQuantidade(isNaN(parsed) ? '' : Math.max(1, parsed));
-                        }
-                      }}
-                      onBlur={() => {
-                        if (formQuantidade === '' || Number(formQuantidade) < 1) {
-                          setFormQuantidade(1);
-                        }
-                      }}
-                      required
-                      className="w-16 sm:w-20 text-center text-base sm:text-sm p-2.5 font-bold text-stone-900 border-x border-stone-200 focus:outline-hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFormQuantidade((prev) => (Number(prev) || 0) + 1)
-                      }
-                      className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
-                      aria-label="Aumentar quantidade"
-                      title="Aumentar"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
+            {/* SE GRADE ATIVADA: Construtor Personalizado de Tamanhos e Quantidades */}
+            {hasMultipleSizes ? (
+              <div className="sm:col-span-2 space-y-3.5 p-4 bg-amber-50/40 border border-amber-200/90 rounded-2xl animate-in fade-in duration-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-200/60 pb-2.5">
+                  <div>
+                    <h5 className="text-xs sm:text-sm font-bold text-stone-900 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Tamanhos e Quantidades Individuais do Modelo</span>
+                    </h5>
+                    <p className="text-[11px] text-stone-500">
+                      Adicione cada aro/tamanho e informe a quantidade correspondente em estoque
+                    </p>
                   </div>
 
-                  {/* Atalhos rápidos de quantidade para celular/Safari */}
+                  {/* Atalho rápido para anéis */}
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {[1, 2, 3, 5, 10, 20].map((qty) => (
+                    <button
+                      type="button"
+                      onClick={loadStandardAros}
+                      className="text-[11px] font-semibold px-2.5 py-1 bg-white hover:bg-amber-100/80 text-amber-900 border border-amber-200 rounded-lg transition-colors cursor-pointer"
+                      title="Carregar Aros Comuns: 14, 16, 18 e 20"
+                    >
+                      Aros Comuns (14, 16, 18, 20)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addSizeVariationRow()}
+                      className="text-[11px] font-bold px-2.5 py-1 bg-amber-700 hover:bg-amber-800 text-white rounded-lg transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Novo Tamanho</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Chips de Adição Rápida de Aros / Tamanhos Populares */}
+                <div className="space-y-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 block">
+                    {formCategoria === 'Anéis' ? 'Adicionar rápido por numeração de aro:' : 'Tamanhos e medidas sugeridas:'}
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(formCategoria === 'Anéis'
+                      ? ['Aro 12', 'Aro 14', 'Aro 16', 'Aro 18', 'Aro 20', 'Aro 22', 'Aro 24', 'Aro 26', 'Aro 28']
+                      : ['16 cm', '18 cm', '20 cm', '40 cm', '45 cm', '50 cm', '60 cm', 'P', 'M', 'G', 'Único']
+                    ).map((aro) => (
                       <button
-                        key={qty}
+                        key={aro}
                         type="button"
-                        onClick={() => setFormQuantidade(qty)}
-                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all touch-manipulation cursor-pointer ${
-                          Number(formQuantidade) === qty
-                            ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                        }`}
+                        onClick={() => addQuickAro(aro)}
+                        className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-white hover:bg-amber-100 text-stone-800 border border-amber-200 transition-all active:scale-95 cursor-pointer shadow-2xs"
                       >
-                        {qty}
+                        + {aro}
                       </button>
                     ))}
                   </div>
                 </div>
-                <span className="text-[11px] text-stone-500 block">
-                  Quantas unidades dessa peça você possui para venda
-                </span>
+
+                {/* Lista / Tabela Personalizada de Linhas de Tamanho e Quantidade */}
+                <div className="space-y-2 pt-1">
+                  {sizeVariations.map((item, index) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2 sm:gap-3 p-2.5 bg-white rounded-xl border border-stone-200 shadow-2xs transition-all hover:border-amber-300"
+                    >
+                      {/* Numeração da Linha */}
+                      <span className="w-6 text-center text-xs font-bold text-stone-400 select-none">
+                        #{index + 1}
+                      </span>
+
+                      {/* Campo Tamanho Personalizado */}
+                      <div className="flex-1 min-w-[110px]">
+                        <input
+                          type="text"
+                          placeholder={formCategoria === 'Anéis' ? 'Ex: Aro 16' : 'Ex: 45 cm, M...'}
+                          value={item.tamanho}
+                          onChange={(e) => updateSizeVariationTamanho(item.id, e.target.value)}
+                          className="w-full text-xs sm:text-sm p-2 rounded-lg border border-stone-300 text-stone-900 font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500 bg-stone-50/50"
+                        />
+                      </div>
+
+                      {/* Campo Quantidade por Tamanho com Stepper e Atalhos */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center rounded-lg border border-stone-300 bg-stone-50 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSizeVariationQuantidade(
+                                item.id,
+                                Math.max(1, (Number(item.quantidade) || 1) - 1)
+                              )
+                            }
+                            className="w-8 h-8 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors cursor-pointer select-none"
+                            title="Diminuir quantidade"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            min="1"
+                            value={item.quantidade}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === '') {
+                                updateSizeVariationQuantidade(item.id, '');
+                              } else {
+                                const parsed = parseInt(val, 10);
+                                updateSizeVariationQuantidade(
+                                  item.id,
+                                  isNaN(parsed) ? '' : Math.max(1, parsed)
+                                );
+                              }
+                            }}
+                            onBlur={() => {
+                              if (item.quantidade === '' || Number(item.quantidade) < 1) {
+                                updateSizeVariationQuantidade(item.id, 1);
+                              }
+                            }}
+                            className="w-12 text-center text-xs sm:text-sm font-bold text-stone-900 border-x border-stone-200 bg-white p-1 focus:outline-hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSizeVariationQuantidade(
+                                item.id,
+                                (Number(item.quantidade) || 0) + 1
+                              )
+                            }
+                            className="w-8 h-8 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors cursor-pointer select-none"
+                            title="Aumentar quantidade"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {/* Atalhos rápidos de quantidade */}
+                        <div className="hidden sm:flex items-center gap-1">
+                          {[1, 2, 3, 5].map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => updateSizeVariationQuantidade(item.id, q)}
+                              className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border transition-colors cursor-pointer ${
+                                Number(item.quantidade) === q
+                                  ? 'bg-stone-900 text-white border-stone-900'
+                                  : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100'
+                              }`}
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Botão Remover Linha */}
+                        <button
+                          type="button"
+                          onClick={() => removeSizeVariationRow(item.id)}
+                          className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer ml-1"
+                          title="Remover este tamanho"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Botão para Adicionar Nova Linha */}
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => addSizeVariationRow()}
+                    className="px-3 py-1.5 bg-white hover:bg-stone-100 text-stone-800 text-xs font-semibold rounded-xl border border-stone-300 flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-stone-600" />
+                    <span>+ Adicionar Outro Tamanho</span>
+                  </button>
+                </div>
+
+                {/* CARD DE TOTALIZAÇÃO DINÂMICA DO MODELO (SOMA DE TODOS OS TAMANHOS) */}
+                <div className="p-3.5 bg-gradient-to-r from-stone-900 to-stone-800 text-white rounded-2xl shadow-sm space-y-2">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-amber-300 block">
+                        Total do Modelo da Joia
+                      </span>
+                      <div className="text-lg sm:text-xl font-bold flex items-center gap-2">
+                        <span>{totalModelUnits} unidade(s)</span>
+                        <span className="text-xs font-normal text-stone-300">
+                          em {sizeVariations.filter((v) => v.tamanho.trim()).length} tamanho(s)
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Resumo Financeiro do Modelo */}
+                    <div className="text-right text-xs">
+                      <div className="text-stone-300">
+                        Preço Venda Unitário:{' '}
+                        <strong className="text-white">
+                          {formatCurrency(parseMoney(formPreco, 0))}
+                        </strong>
+                      </div>
+                      <div className="text-amber-300 font-bold text-sm">
+                        Total em Estoque:{' '}
+                        {formatCurrency(totalModelUnits * parseMoney(formPreco, 0))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Badges de cada tamanho */}
+                  <div className="pt-2 border-t border-stone-700/60 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] text-stone-400">Distribuição:</span>
+                    {sizeVariations.filter((v) => v.tamanho.trim()).map((v) => (
+                      <span
+                        key={v.id}
+                        className="px-2 py-0.5 bg-stone-800/90 border border-stone-700 text-amber-200 text-xs font-semibold rounded-lg"
+                      >
+                        {v.tamanho}: <strong className="text-white">{v.quantidade || 0} un.</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : (
+              /* SE MODO TAMANHO ÚNICO: Inputs Padrão */
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Tamanho ou Medida
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Aro 16, 45 cm, 18 cm"
+                    value={formTamanho}
+                    onChange={(e) => setFormTamanho(e.target.value)}
+                    className="w-full text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
+                  />
+                  {formCategoria === 'Anéis' && (
+                    <button
+                      type="button"
+                      onClick={() => setHasMultipleSizes(true)}
+                      className="text-[11px] text-amber-700 hover:text-amber-800 font-semibold mt-1 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Possui outros aros deste modelo? Ativar grade de tamanhos</span>
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Quantidade em Estoque (Unidades) *
+                  </label>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center rounded-xl border border-stone-300 bg-white overflow-hidden shadow-xs focus-within:border-stone-500 focus-within:ring-2 focus-within:ring-stone-200">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormQuantidade((prev) => Math.max(1, (Number(prev) || 1) - 1))
+                          }
+                          className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                          aria-label="Diminuir quantidade"
+                          title="Diminuir"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          min="1"
+                          placeholder="1"
+                          value={formQuantidade}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '') {
+                              setFormQuantidade('');
+                            } else {
+                              const parsed = parseInt(val, 10);
+                              setFormQuantidade(isNaN(parsed) ? '' : Math.max(1, parsed));
+                            }
+                          }}
+                          onBlur={() => {
+                            if (formQuantidade === '' || Number(formQuantidade) < 1) {
+                              setFormQuantidade(1);
+                            }
+                          }}
+                          required
+                          className="w-16 sm:w-20 text-center text-base sm:text-sm p-2.5 font-bold text-stone-900 border-x border-stone-200 focus:outline-hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormQuantidade((prev) => (Number(prev) || 0) + 1)
+                          }
+                          className="w-11 h-11 flex items-center justify-center bg-stone-100 hover:bg-stone-200 active:bg-stone-300 text-stone-700 font-bold transition-colors select-none touch-manipulation cursor-pointer"
+                          aria-label="Aumentar quantidade"
+                          title="Aumentar"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* Atalhos rápidos de quantidade para celular/Safari */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[1, 2, 3, 5, 10, 20].map((qty) => (
+                          <button
+                            key={qty}
+                            type="button"
+                            onClick={() => setFormQuantidade(qty)}
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all touch-manipulation cursor-pointer ${
+                              Number(formQuantidade) === qty
+                                ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                                : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                            }`}
+                          >
+                            {qty}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-stone-500 block">
+                      Quantas unidades dessa peça você possui para venda
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
@@ -1309,6 +1736,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>Otimizando Foto...</span>
+                </>
+              ) : hasMultipleSizes ? (
+                <>
+                  <Layers className="w-4 h-4 text-amber-300" />
+                  <span>Cadastrar Modelo com Grade ({totalModelUnits} un.)</span>
                 </>
               ) : (
                 <>

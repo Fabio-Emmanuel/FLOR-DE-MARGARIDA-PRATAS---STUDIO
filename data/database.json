@@ -1,7 +1,7 @@
 {
-  "version": 4,
-  "lastModified": "2026-10-17T00:54:45.754Z",
-  "lastModifiedBy": "Teste Admin",
+  "version": 5,
+  "lastModified": "2026-10-17T20:38:21.952Z",
+  "lastModifiedBy": "Administrador",
   "pieces": [
     {
       "id": "fmp_cat_0001",
@@ -265,5 +265,7 @@
     "chavePix": "contato@flordemargaridapratas.com.br",
     "bancoPix": "Banco Inter / NuBank"
   },
-  "deletedPieceIds": []
+  "deletedPieceIds": [
+    "test"
+  ]
 }

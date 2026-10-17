@@ -316,6 +316,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const saveTimeoutRef = useRef<any>(null);
   const isSyncingRef = useRef<boolean>(false);
   const isApplyingServerUpdateRef = useRef<boolean>(false);
+  const hasLocalPendingChangesRef = useRef<boolean>(false);
+
+  const markLocalChange = () => {
+    hasLocalPendingChangesRef.current = true;
+  };
 
   // Refs de estado para garantir estabilidade e evitar loops infinitos de renderização
   const piecesRef = useRef(pieces);
@@ -492,12 +497,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
           setLastSyncTime(nowStr);
 
-          // Se foi clique manual, confirma sucesso e retorna ao estado normal após 3 segundos
+          // Se foi clique manual, confirma sucesso e retorna ao estado normal após 2.5 segundos
           if (isManualClick) {
             setSyncStatus('synced');
             setTimeout(() => {
               setSyncStatus('idle');
-            }, 3000);
+            }, 2500);
           }
 
           // Força atualização de Service Worker / Cache do navegador se presente
@@ -522,11 +527,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         }
 
-        if (isManualClick) setSyncStatus('error');
+        if (isManualClick) {
+          setSyncStatus('error');
+          setTimeout(() => setSyncStatus('idle'), 3000);
+        }
         return { success: false, message: 'Dados inválidos recebidos do servidor.' };
       } catch (err: any) {
         console.warn('[Sync] Falha na sincronização:', err);
-        if (isManualClick) setSyncStatus('error');
+        if (isManualClick) {
+          setSyncStatus('error');
+          setTimeout(() => setSyncStatus('idle'), 3000);
+        }
         return {
           success: false,
           message:
@@ -545,9 +556,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Envio automático em segundo plano para o banco central quando o usuário adiciona/edita itens
   useEffect(() => {
-    // Se a alteração de estado veio de uma sincronização do servidor, não precisa salvar de volta
-    if (isApplyingServerUpdateRef.current) {
-      isApplyingServerUpdateRef.current = false;
+    // Apenas envia para o servidor se houver alteração genuína realizada pelo usuário local
+    if (!hasLocalPendingChangesRef.current || isApplyingServerUpdateRef.current) {
+      if (isApplyingServerUpdateRef.current) {
+        isApplyingServerUpdateRef.current = false;
+      }
       return;
     }
 
@@ -578,6 +591,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .then((res) => res.json())
         .then((res) => {
           if (res && res.success) {
+            hasLocalPendingChangesRef.current = false;
             serverLastModifiedRef.current = res.lastModified;
             setLastSyncTime(
               new Date().toLocaleTimeString('pt-BR', {
@@ -949,6 +963,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setPieces((prev) => [newPiece, ...prev]);
+    markLocalChange();
     addAuditLog(
       'Cadastro de peça',
       `${newPiece.codigoInterno} - ${newPiece.nome}`,
@@ -1008,6 +1023,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     setPieces(currentPieces);
+    markLocalChange();
     addAuditLog(
       'Cadastro de peça',
       `Lote do modelo: ${basePiece.nome}`,
@@ -1018,6 +1034,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updatePiece = (id: string, updates: Partial<Piece>) => {
+    markLocalChange();
     setPieces((prev) =>
       prev.map((p) => {
         if (p.id !== id) return p;
@@ -1122,6 +1139,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
     setPieces(updatedPieces);
     safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(updatedPieces));
+    markLocalChange();
 
     // Remove eventuais reservas ativas associadas à peça excluída
     setReservations((prev) =>

@@ -309,8 +309,9 @@ function initDatabase() {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
     
-    // Se o banco existente estiver sem peças, garante catálogo inicial
-    if (!parsed.pieces || parsed.pieces.length === 0) {
+    // Se o banco existente estiver sem peças e nenhuma exclusão foi feita, garante catálogo inicial
+    const hasDeletions = Array.isArray(parsed.deletedPieceIds) && parsed.deletedPieceIds.length > 0;
+    if ((!parsed.pieces || parsed.pieces.length === 0) && !hasDeletions) {
       parsed.pieces = INITIAL_CATALOG_PIECES;
       parsed.lastModified = new Date().toISOString();
       fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
@@ -739,10 +740,29 @@ async function startServer() {
   // Configuração Vite em dev ou estático em produção
   if (!isProd) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
+
+    // Fallback para SPA no modo desenvolvimento
+    app.use('*', async (req, res, next) => {
+      if (req.originalUrl.startsWith('/api')) {
+        return next();
+      }
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        let template = fs.readFileSync(indexPath, 'utf-8');
+        template = await vite.transformIndexHtml(req.originalUrl, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        next(e);
+      }
+    });
   } else {
     // Serve build estático gerado por `npm run build`
     const distPath = path.resolve(__dirname, 'dist');
@@ -752,10 +772,40 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[Flor de Margarida] Servidor central em execução na porta ${PORT}`);
     console.log(`[Flor de Margarida] Banco de dados inicializado em ${DB_FILE}`);
   });
+
+  server.on('error', (err: any) => {
+    if (err.code === 'EADDRINUSE') {
+      console.warn(`[Flor de Margarida] Porta ${PORT} ocupada temporariamente. Tentando novamente em 1 segundo...`);
+      setTimeout(() => {
+        try {
+          server.close();
+        } catch {}
+        server.listen(PORT, '0.0.0.0');
+      }, 1000);
+    } else {
+      console.error('[Flor de Margarida] Erro no servidor:', err);
+      process.exit(1);
+    }
+  });
+
+  const shutdown = () => {
+    console.log('[Flor de Margarida] Encerrando servidor graciosamente...');
+    try {
+      server.close(() => {
+        process.exit(0);
+      });
+    } catch {
+      process.exit(0);
+    }
+    setTimeout(() => process.exit(0), 1000);
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {
