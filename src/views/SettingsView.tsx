@@ -21,6 +21,11 @@ import {
   Volume2,
   VolumeX,
   Check,
+  RefreshCw,
+  Cloud,
+  Database,
+  Users as UsersIcon,
+  CheckCircle2,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 
@@ -34,7 +39,17 @@ export const SettingsView: React.FC = () => {
     exportSystemBackup,
     importSystemBackup,
     resetToInitialData,
+    syncStatus,
+    lastSyncTime,
+    serverPiecesCount,
+    syncWithServer,
+    forceCloudUpload,
+    pieces,
+    users,
   } = useApp();
+
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const [nomeLoja, setNomeLoja] = useState(storeSettings.nomeLoja);
   const [instagram, setInstagram] = useState(storeSettings.instagram);
@@ -78,6 +93,32 @@ export const SettingsView: React.FC = () => {
     if (sent) {
       setTestSent(true);
       setTimeout(() => setTestSent(false), 3500);
+    }
+  };
+
+  const handleTriggerSync = async () => {
+    setSyncLoading(true);
+    setSyncMsg(null);
+    try {
+      const res = await syncWithServer(true);
+      setSyncMsg({ text: res.message, isError: !res.success });
+    } catch {
+      setSyncMsg({ text: 'Falha ao sincronizar com o servidor.', isError: true });
+    } finally {
+      setSyncLoading(false);
+    }
+  };
+
+  const handleForceUpload = async () => {
+    setSyncLoading(true);
+    setSyncMsg(null);
+    try {
+      const res = await forceCloudUpload();
+      setSyncMsg({ text: res.message, isError: !res.success });
+    } catch {
+      setSyncMsg({ text: 'Falha ao replicar joias locais.', isError: true });
+    } finally {
+      setSyncLoading(false);
     }
   };
 
@@ -497,6 +538,118 @@ export const SettingsView: React.FC = () => {
               )}
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Bloco: Sincronização em Nuvem & Atualização do App (Replicação entre Administradores) */}
+      <div className="p-5 bg-gradient-to-br from-stone-50 to-emerald-50/40 rounded-2xl border border-emerald-200/80 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-stone-900">
+                Sincronização em Nuvem & Atualização do App
+              </h3>
+              <p className="text-xs text-stone-600">
+                Replicação automática do estoque de joias e vendas para todos os administradores
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                syncStatus === 'syncing'
+                  ? 'bg-amber-100 text-amber-800'
+                  : syncStatus === 'error'
+                  ? 'bg-rose-100 text-rose-800'
+                  : 'bg-emerald-100 text-emerald-800'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  syncStatus === 'syncing'
+                    ? 'bg-amber-500 animate-pulse'
+                    : syncStatus === 'error'
+                    ? 'bg-rose-500'
+                    : 'bg-emerald-500'
+                }`}
+              />
+              {syncStatus === 'syncing'
+                ? 'Sincronizando...'
+                : syncStatus === 'error'
+                ? 'Offline / Erro de Rede'
+                : 'Servidor Conectado'}
+            </span>
+          </div>
+        </div>
+
+        {/* Informações de Status */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div className="p-3 bg-white rounded-xl border border-stone-200/80 shadow-2xs">
+            <span className="text-[11px] text-stone-500 font-medium block">Última Sincronização</span>
+            <span className="text-sm font-bold text-stone-800">
+              {lastSyncTime || 'Sincronizado recentemente'}
+            </span>
+          </div>
+          <div className="p-3 bg-white rounded-xl border border-stone-200/80 shadow-2xs">
+            <span className="text-[11px] text-stone-500 font-medium block">Joias no Estoque Central</span>
+            <span className="text-sm font-bold text-stone-800">
+              {serverPiecesCount || pieces.length} peça(s) ativas
+            </span>
+          </div>
+          <div className="p-3 bg-white rounded-xl border border-stone-200/80 shadow-2xs">
+            <span className="text-[11px] text-stone-500 font-medium block">Administradores Sincronizados</span>
+            <span className="text-sm font-bold text-stone-800">
+              {users.filter((u) => u.ativo).length} ativos (Camila & Fernanda)
+            </span>
+          </div>
+        </div>
+
+        {/* Feedback visual */}
+        {syncMsg && (
+          <div
+            className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+              syncMsg.isError
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span className="font-medium">{syncMsg.text}</span>
+          </div>
+        )}
+
+        {/* Botões de Ação */}
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button
+            type="button"
+            onClick={handleTriggerSync}
+            disabled={syncLoading || syncStatus === 'syncing'}
+            className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-xs cursor-pointer transition-all active:scale-98 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${syncLoading || syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+            />
+            <span>
+              {syncLoading || syncStatus === 'syncing'
+                ? 'Atualizando Sistema...'
+                : 'Gerar Atualização Geral do App'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleForceUpload}
+            disabled={syncLoading || syncStatus === 'syncing'}
+            className="px-4 py-2.5 bg-white hover:bg-stone-50 text-stone-800 border border-stone-300 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-xs cursor-pointer transition-colors"
+            title="Garante que quaisquer joias cadastradas neste navegador sejam enviadas ao servidor central"
+          >
+            <Database className="w-4 h-4 text-emerald-700" />
+            <span>Replicar Joias Deste Navegador para a Nuvem</span>
+          </button>
         </div>
       </div>
 

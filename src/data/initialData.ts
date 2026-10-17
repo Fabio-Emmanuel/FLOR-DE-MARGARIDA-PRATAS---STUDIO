@@ -57,8 +57,10 @@ export const JEWELRY_IMAGES = {
   brincoCascata: 'https://images.unsplash.com/photo-1535632787350-4e68ef0ac584?auto=format&fit=crop&w=600&q=80',
 };
 
-// Histórico inicial de produtos (peças) limpo
-export const INITIAL_PIECES: Piece[] = [];
+import { SEED_PIECES } from './seedCatalog';
+
+// Catálogo inicial de produtos (peças) em prata 925
+export const INITIAL_PIECES: Piece[] = SEED_PIECES;
 
 // Histórico inicial de vendas realizadas limpo
 export const INITIAL_SALES: Sale[] = [];

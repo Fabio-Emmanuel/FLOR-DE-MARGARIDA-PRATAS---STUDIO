@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { Logo } from './Logo';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -11,6 +11,8 @@ import {
   Calendar,
   LogOut,
   User as UserIcon,
+  RefreshCw,
+  CheckCircle2,
 } from 'lucide-react';
 import { isDateOverdue } from '../utils/formatters';
 
@@ -30,7 +32,16 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMessageModal,
   onOpenReminderSettings,
 }) => {
-  const { currentUser, logout, sales, reservations } = useApp();
+  const { currentUser, logout, sales, reservations, syncStatus, lastSyncTime, syncWithServer } = useApp();
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+
+  const handleUpdateApp = async () => {
+    const res = await syncWithServer(true);
+    setSyncFeedback(res.message);
+    setTimeout(() => {
+      setSyncFeedback(null);
+    }, 4500);
+  };
 
   // Calcular parcelas vencidas em aberto
   const parcelasVencidasCount = sales.reduce((total, sale) => {
@@ -105,6 +116,55 @@ export const Header: React.FC<HeaderProps> = ({
             <PlusCircle className="w-4 h-4 text-stone-200" />
             <span className="whitespace-nowrap">Registrar Venda</span>
           </button>
+
+          {/* Botão de Atualização do App & Replicação em Nuvem */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={handleUpdateApp}
+              disabled={syncStatus === 'syncing'}
+              className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all border shadow-xs ${
+                syncStatus === 'syncing'
+                  ? 'bg-amber-50 text-amber-800 border-amber-300 cursor-wait'
+                  : syncStatus === 'error'
+                  ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+                  : 'bg-emerald-50 hover:bg-emerald-100/90 text-emerald-800 border-emerald-300/80 active:scale-98'
+              }`}
+              title="Atualizar App: Sincroniza em tempo real as joias e dados entre todos os administradores"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                  syncStatus === 'syncing'
+                    ? 'animate-spin text-amber-600'
+                    : 'text-emerald-700'
+                }`}
+              />
+              <span className="hidden md:inline">
+                {syncStatus === 'syncing' ? 'Atualizando...' : 'Atualizar App'}
+              </span>
+              <span className="md:hidden">
+                {syncStatus === 'syncing' ? '...' : 'Atualizar'}
+              </span>
+              {lastSyncTime && (
+                <span className="hidden xl:inline text-[10px] text-emerald-700 font-normal border-l border-emerald-300/70 pl-1.5 ml-0.5">
+                  {lastSyncTime}
+                </span>
+              )}
+            </button>
+
+            {/* Popup Toast de Confirmação da Atualização */}
+            {syncFeedback && (
+              <div className="absolute right-0 top-full mt-2 w-72 sm:w-80 bg-white rounded-xl shadow-xl border border-emerald-200 p-3 z-50 text-left text-xs animate-in fade-in slide-in-from-top-2">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <p className="font-semibold text-stone-900">Atualização do App</p>
+                    <p className="text-stone-600 mt-0.5 text-[11px] leading-relaxed">{syncFeedback}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Botão Central de Notificações Push & Lembretes */}
           <NotificationBellPopover

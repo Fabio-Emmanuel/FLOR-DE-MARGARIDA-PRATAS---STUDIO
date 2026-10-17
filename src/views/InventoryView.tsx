@@ -37,6 +37,7 @@ import {
   Loader2,
   X,
   Image as ImageIcon,
+  RefreshCw,
 } from 'lucide-react';
 
 // Helper para converter valores monetários digitados (suporta "129,90", "129.90", "R$ 120", etc.)
@@ -69,6 +70,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     deleteOrInactivatePiece,
     deletePiece,
     currentUser,
+    syncStatus,
+    syncWithServer,
+    lastSyncTime,
   } = useApp();
 
   // Visualização Cards vs Tabela
@@ -409,7 +413,30 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {/* Botão Atualizar Estoque e Sincronizar */}
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await syncWithServer(true);
+              setSuccessNotification(res.message);
+              setTimeout(() => setSuccessNotification(null), 4000);
+            }}
+            disabled={syncStatus === 'syncing'}
+            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs sm:text-sm font-semibold border border-emerald-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Atualizar Estoque: Sincroniza em tempo real com o servidor e outros administradores"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-emerald-700 ${
+                syncStatus === 'syncing' ? 'animate-spin' : ''
+              }`}
+            />
+            <span className="hidden sm:inline">
+              {syncStatus === 'syncing' ? 'Sincronizando...' : 'Atualizar Estoque'}
+            </span>
+            <span className="sm:hidden">Atualizar</span>
+          </button>
+
           {/* Botão Modelo em Lote */}
           <button
             type="button"

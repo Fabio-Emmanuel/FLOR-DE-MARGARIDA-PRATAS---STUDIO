@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
   Piece,
   Customer,
@@ -151,6 +151,13 @@ interface AppContextType {
   exportSystemBackup: () => void;
   importBackupJSON: (jsonStr: string) => { success: boolean; message: string };
   importSystemBackup: (jsonStr: string) => { success: boolean; message: string };
+
+  // Sincronização em Nuvem e Atualização do App
+  syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  lastSyncTime: string | null;
+  serverPiecesCount: number;
+  syncWithServer: (forceUpload?: boolean) => Promise<{ success: boolean; message: string; count?: number }>;
+  forceCloudUpload: () => Promise<{ success: boolean; message: string }>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -166,23 +173,6 @@ const STORAGE_KEYS = {
   AUDIT_LOGS: 'fmp_audit_logs',
   SETTINGS: 'fmp_settings',
 };
-
-// Limpeza única para remover histórico antigo de produtos, clientes e vendas demonstrativas
-const HISTORY_CLEARED_FLAG = 'fmp_history_cleared_v1';
-if (typeof window !== 'undefined') {
-  try {
-    if (!localStorage.getItem(HISTORY_CLEARED_FLAG)) {
-      localStorage.removeItem(STORAGE_KEYS.PIECES);
-      localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
-      localStorage.removeItem(STORAGE_KEYS.SALES);
-      localStorage.removeItem(STORAGE_KEYS.RESERVATIONS);
-      localStorage.removeItem(STORAGE_KEYS.AUDIT_LOGS);
-      localStorage.setItem(HISTORY_CLEARED_FLAG, 'true');
-    }
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
-}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Usuário Atual
@@ -317,6 +307,281 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     safeSetItem(STORAGE_KEYS.SETTINGS, JSON.stringify(storeSettings));
   }, [storeSettings]);
+
+  // Estados de Sincronização em Nuvem e Atualização do App
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
+  const [serverPiecesCount, setServerPiecesCount] = useState<number>(() => pieces.length);
+  const serverLastModifiedRef = useRef<string | null>(null);
+  const saveTimeoutRef = useRef<any>(null);
+  const isSyncingRef = useRef<boolean>(false);
+
+  // Sincronização Inteligente Bidirecional com o Servidor Central
+  const syncWithServer = useCallback(
+    async (forceUpload: boolean = false): Promise<{ success: boolean; message: string; count?: number }> => {
+      if (isSyncingRef.current) {
+        return { success: true, message: 'Sincronização já em andamento...' };
+      }
+      isSyncingRef.current = true;
+      setSyncStatus('syncing');
+
+      try {
+        // Obter estado atual do localStorage para garantir que nada salvo localmente se perca
+        let localPieces = pieces;
+        try {
+          const savedPiecesStr = localStorage.getItem(STORAGE_KEYS.PIECES);
+          if (savedPiecesStr) {
+            const parsed = JSON.parse(savedPiecesStr);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              localPieces = parsed;
+            }
+          }
+        } catch {
+          // Fallback
+        }
+
+        const payload = {
+          clientPieces: localPieces,
+          clientCustomers: customers,
+          clientSales: sales,
+          clientReservations: reservations,
+          clientCategories: categories,
+          clientAuditLogs: auditLogs.slice(0, 50),
+          clientStoreSettings: storeSettings,
+          modifiedBy: currentUser ? currentUser.nome : 'Gerência',
+          force: forceUpload,
+        };
+
+        const res = await fetch('/api/database/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          throw new Error(`Servidor respondeu com código HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        if (data && data.success && data.database) {
+          const db = data.database;
+
+          if (Array.isArray(db.pieces)) {
+            setPieces(db.pieces);
+            safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(db.pieces));
+            setServerPiecesCount(db.pieces.length);
+          }
+          if (Array.isArray(db.categories)) {
+            setCategories(db.categories);
+            safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(db.categories));
+          }
+          if (Array.isArray(db.customers)) {
+            setCustomers(db.customers);
+            safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(db.customers));
+          }
+          if (Array.isArray(db.sales)) {
+            setSales(db.sales);
+            safeSetItem(STORAGE_KEYS.SALES, JSON.stringify(db.sales));
+          }
+          if (Array.isArray(db.reservations)) {
+            setReservations(db.reservations);
+            safeSetItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(db.reservations));
+          }
+          if (Array.isArray(db.users)) {
+            setUsers(db.users);
+            safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(db.users));
+          }
+          if (Array.isArray(db.auditLogs)) {
+            setAuditLogs(db.auditLogs);
+            safeSetItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(db.auditLogs));
+          }
+          if (db.storeSettings) {
+            setStoreSettings(db.storeSettings);
+            safeSetItem(STORAGE_KEYS.SETTINGS, JSON.stringify(db.storeSettings));
+          }
+
+          serverLastModifiedRef.current = db.lastModified || new Date().toISOString();
+          const nowStr = new Date().toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+          setLastSyncTime(nowStr);
+          setSyncStatus('synced');
+
+          // Força atualização de Service Worker / Cache do navegador se presente
+          if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+            try {
+              navigator.serviceWorker.getRegistrations().then((registrations) => {
+                for (const reg of registrations) {
+                  reg.update().catch(() => {});
+                }
+              });
+            } catch {
+              // Ignore
+            }
+          }
+
+          return {
+            success: true,
+            message:
+              data.message ||
+              `App atualizado! ${db.pieces?.length || 0} joias sincronizadas entre todos os administradores.`,
+            count: db.pieces?.length || 0,
+          };
+        }
+
+        setSyncStatus('error');
+        return { success: false, message: 'Dados inválidos recebidos do servidor.' };
+      } catch (err: any) {
+        console.warn('[Sync] Falha na sincronização:', err);
+        setSyncStatus('error');
+        return {
+          success: false,
+          message:
+            'Não foi possível conectar ao servidor central no momento. Seus dados continuam preservados localmente.',
+        };
+      } finally {
+        isSyncingRef.current = false;
+      }
+    },
+    [pieces, customers, sales, reservations, categories, auditLogs, storeSettings, currentUser]
+  );
+
+  const forceCloudUpload = useCallback(async () => {
+    return syncWithServer(true);
+  }, [syncWithServer]);
+
+  // Envio automático em segundo plano para o banco central quando itens são adicionados/editados
+  useEffect(() => {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => {
+      fetch('/api/database/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pieces,
+          categories,
+          customers,
+          sales,
+          reservations,
+          users,
+          auditLogs: auditLogs.slice(0, 50),
+          storeSettings,
+          modifiedBy: currentUser ? currentUser.nome : 'Administrador',
+        }),
+      })
+        .then((res) => res.json())
+        .then((res) => {
+          if (res.success) {
+            serverLastModifiedRef.current = res.lastModified;
+            setLastSyncTime(
+              new Date().toLocaleTimeString('pt-BR', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            );
+            setSyncStatus('synced');
+            setServerPiecesCount(pieces.length);
+          }
+        })
+        .catch((err) => {
+          console.warn('[AutoSave] Aviso: alteração mantida localmente, aguardando servidor:', err);
+        });
+    }, 1500);
+
+    return () => {
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    };
+  }, [pieces, categories, customers, sales, reservations, users, auditLogs, storeSettings]);
+
+  // Sincronização inicial e verificação periódica de alterações de outros administradores
+  useEffect(() => {
+    // Sincronização imediata no boot do app
+    syncWithServer(false);
+
+    // Polling a cada 10 segundos para buscar novas joias salvas pelo outro administrador
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch('/api/health');
+        if (res.ok) {
+          const data = await res.json();
+          if (
+            data.lastModified &&
+            serverLastModifiedRef.current &&
+            data.lastModified !== serverLastModifiedRef.current
+          ) {
+            // O outro administrador cadastrou ou alterou dados! Atualiza tela
+            const dbRes = await fetch('/api/database');
+            if (dbRes.ok) {
+              const dbData = await dbRes.json();
+              if (dbData.success && dbData.database) {
+                const db = dbData.database;
+                if (Array.isArray(db.pieces)) {
+                  setPieces(db.pieces);
+                  safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(db.pieces));
+                  setServerPiecesCount(db.pieces.length);
+                }
+                if (Array.isArray(db.customers)) {
+                  setCustomers(db.customers);
+                  safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(db.customers));
+                }
+                if (Array.isArray(db.sales)) {
+                  setSales(db.sales);
+                  safeSetItem(STORAGE_KEYS.SALES, JSON.stringify(db.sales));
+                }
+                if (Array.isArray(db.reservations)) {
+                  setReservations(db.reservations);
+                  safeSetItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(db.reservations));
+                }
+                if (Array.isArray(db.categories)) {
+                  setCategories(db.categories);
+                  safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(db.categories));
+                }
+                if (Array.isArray(db.users)) {
+                  setUsers(db.users);
+                  safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(db.users));
+                }
+                if (Array.isArray(db.auditLogs)) {
+                  setAuditLogs(db.auditLogs);
+                  safeSetItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(db.auditLogs));
+                }
+                if (db.storeSettings) {
+                  setStoreSettings(db.storeSettings);
+                  safeSetItem(STORAGE_KEYS.SETTINGS, JSON.stringify(db.storeSettings));
+                }
+                serverLastModifiedRef.current = db.lastModified;
+                setLastSyncTime(
+                  new Date().toLocaleTimeString('pt-BR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })
+                );
+                setSyncStatus('synced');
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignora erros momentâneos de rede
+      }
+    }, 10000);
+
+    const handleWindowFocus = () => {
+      syncWithServer(false);
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('online', handleWindowFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('online', handleWindowFocus);
+    };
+  }, [syncWithServer]);
 
   // Auditoria Helper
   const addAuditLog = (
@@ -1547,6 +1812,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         exportSystemBackup,
         importBackupJSON,
         importSystemBackup,
+
+        // Sincronização em Nuvem e Atualização do App
+        syncStatus,
+        lastSyncTime,
+        serverPiecesCount,
+        syncWithServer,
+        forceCloudUpload,
       }}
     >
       {children}
