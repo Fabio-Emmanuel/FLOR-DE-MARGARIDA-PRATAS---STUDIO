@@ -316,6 +316,13 @@ function initDatabase() {
       fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
     }
     
+    // Garante array de peças excluídas
+    parsed.deletedPieceIds = Array.isArray(parsed.deletedPieceIds) ? parsed.deletedPieceIds : [];
+    if (parsed.deletedPieceIds.length > 0 && Array.isArray(parsed.pieces)) {
+      const deletedSet = new Set(parsed.deletedPieceIds);
+      parsed.pieces = parsed.pieces.filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno));
+    }
+    
     // Garante que ambos administradores existam
     if (!parsed.users || parsed.users.length < 2) {
       parsed.users = INITIAL_USERS;
@@ -329,6 +336,7 @@ function initDatabase() {
       version: 2,
       lastModified: new Date().toISOString(),
       lastModifiedBy: 'Sistema Flor de Margarida (Recuperação)',
+      deletedPieceIds: [],
       pieces: INITIAL_CATALOG_PIECES,
       categories: INITIAL_CATEGORIES,
       customers: [],
@@ -407,6 +415,59 @@ async function startServer() {
     });
   });
 
+  // Excluir peça permanentemente do estoque e replicar remoção no banco central
+  app.delete('/api/pieces/:id', (req, res) => {
+    try {
+      const { id } = req.params;
+      const { codigoInterno, deletedBy } = req.body || {};
+
+      database = initDatabase();
+      if (!Array.isArray(database.deletedPieceIds)) {
+        database.deletedPieceIds = [];
+      }
+
+      // Adiciona identificadores à lista de exclusões
+      if (id && !database.deletedPieceIds.includes(id)) {
+        database.deletedPieceIds.push(id);
+      }
+      if (codigoInterno && !database.deletedPieceIds.includes(codigoInterno)) {
+        database.deletedPieceIds.push(codigoInterno);
+      }
+
+      const beforeLen = (database.pieces || []).length;
+      database.pieces = (database.pieces || []).filter(
+        (p: any) => p.id !== id && p.codigoInterno !== id && (!codigoInterno || p.codigoInterno !== codigoInterno)
+      );
+
+      // Cancela ou remove reservas associadas à peça excluída
+      if (Array.isArray(database.reservations)) {
+        database.reservations = database.reservations.filter(
+          (r: any) => r.pecaId !== id && (!codigoInterno || r.codigoInterno !== codigoInterno)
+        );
+      }
+
+      database.lastModified = new Date().toISOString();
+      database.lastModifiedBy = deletedBy || 'Administrador';
+      database.version = (database.version || 2) + 1;
+
+      saveDatabase(database);
+
+      res.json({
+        success: true,
+        message: 'Peça excluída com sucesso do estoque central.',
+        piecesCount: database.pieces.length,
+        deletedCount: beforeLen - database.pieces.length,
+        lastModified: database.lastModified,
+        version: database.version,
+        deletedPieceIds: database.deletedPieceIds,
+        database,
+      });
+    } catch (err: any) {
+      console.error('Erro em DELETE /api/pieces/:id:', err);
+      res.status(500).json({ success: false, message: err.message || 'Erro ao excluir peça no servidor.' });
+    }
+  });
+
   // Salvar alterações completas no banco central
   app.post('/api/database/save', (req, res) => {
     try {
@@ -420,11 +481,30 @@ async function startServer() {
         auditLogs,
         storeSettings,
         modifiedBy,
+        deletedPieceIds,
       } = req.body;
+
+      database = initDatabase();
+
+      if (!Array.isArray(database.deletedPieceIds)) {
+        database.deletedPieceIds = [];
+      }
+      if (Array.isArray(deletedPieceIds)) {
+        for (const did of deletedPieceIds) {
+          if (did && !database.deletedPieceIds.includes(did)) {
+            database.deletedPieceIds.push(did);
+          }
+        }
+      }
+
+      const deletedSet = new Set(database.deletedPieceIds);
+      const cleanPieces = Array.isArray(pieces)
+        ? pieces.filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno))
+        : (database.pieces || []).filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno));
 
       database = {
         ...database,
-        pieces: Array.isArray(pieces) ? pieces : database.pieces,
+        pieces: cleanPieces,
         categories: Array.isArray(categories) ? categories : database.categories,
         customers: Array.isArray(customers) ? customers : database.customers,
         sales: Array.isArray(sales) ? sales : database.sales,
@@ -432,6 +512,7 @@ async function startServer() {
         users: Array.isArray(users) ? users : database.users,
         auditLogs: Array.isArray(auditLogs) ? auditLogs : database.auditLogs,
         storeSettings: storeSettings || database.storeSettings,
+        deletedPieceIds: database.deletedPieceIds,
         lastModified: new Date().toISOString(),
         lastModifiedBy: modifiedBy || 'Administrador',
         version: (database.version || 2) + 1,
@@ -448,6 +529,7 @@ async function startServer() {
         lastModified: database.lastModified,
         piecesCount: database.pieces.length,
         version: database.version,
+        deletedPieceIds: database.deletedPieceIds,
       });
     } catch (err: any) {
       console.error('Erro em /api/database/save:', err);
@@ -469,19 +551,43 @@ async function startServer() {
         clientAuditLogs = [],
         clientStoreSettings,
         modifiedBy = 'Gerente',
+        deletedPieceIds = [],
       } = req.body;
 
       database = initDatabase();
 
-      let hasChanges = false;
-      const currentPieces = [...(database.pieces || [])];
+      if (!Array.isArray(database.deletedPieceIds)) {
+        database.deletedPieceIds = [];
+      }
+      if (Array.isArray(deletedPieceIds)) {
+        for (const did of deletedPieceIds) {
+          if (did && !database.deletedPieceIds.includes(did)) {
+            database.deletedPieceIds.push(did);
+          }
+        }
+      }
 
-      // Mescla peças locais do cliente que não existiam no servidor
+      const deletedSet = new Set(database.deletedPieceIds);
+      let hasChanges = false;
+
+      // Limpa qualquer peça que esteja no conjunto de exclusões
+      const initialServerPieces = database.pieces || [];
+      const currentPieces = initialServerPieces.filter(
+        (sp: any) => !deletedSet.has(sp.id) && !deletedSet.has(sp.codigoInterno)
+      );
+      if (currentPieces.length !== initialServerPieces.length) {
+        hasChanges = true;
+      }
+
+      // Mescla peças locais do cliente que não existiam no servidor e NÃO foram excluídas
       if (Array.isArray(clientPieces) && clientPieces.length > 0) {
         for (const cp of clientPieces) {
           if (!cp) continue;
+          if (deletedSet.has(cp.id) || (cp.codigoInterno && deletedSet.has(cp.codigoInterno))) {
+            continue; // Peça excluída, não restaurar!
+          }
           const exists = currentPieces.some(
-            (sp) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
+            (sp: any) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
           );
 
           if (!exists) {
@@ -490,7 +596,7 @@ async function startServer() {
           } else {
             // Se já existe, atualiza caso o cliente tenha versão mais recente ou modificada
             const idx = currentPieces.findIndex(
-              (sp) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
+              (sp: any) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
             );
             if (idx >= 0) {
               const sp = currentPieces[idx];
@@ -568,6 +674,7 @@ async function startServer() {
           categories: currentCategories,
           auditLogs: currentLogs.slice(0, 100), // manter últimos 100 logs
           storeSettings: clientStoreSettings || database.storeSettings,
+          deletedPieceIds: database.deletedPieceIds,
           lastModified: new Date().toISOString(),
           lastModifiedBy: modifiedBy,
           version: (database.version || 2) + 1,

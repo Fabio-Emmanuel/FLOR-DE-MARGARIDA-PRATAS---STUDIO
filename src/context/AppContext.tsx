@@ -156,7 +156,7 @@ interface AppContextType {
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   lastSyncTime: string | null;
   serverPiecesCount: number;
-  syncWithServer: (forceUpload?: boolean) => Promise<{ success: boolean; message: string; count?: number }>;
+  syncWithServer: (forceUpload?: boolean, isManualClick?: boolean) => Promise<{ success: boolean; message: string; count?: number }>;
   forceCloudUpload: () => Promise<{ success: boolean; message: string }>;
 }
 
@@ -315,25 +315,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const serverLastModifiedRef = useRef<string | null>(null);
   const saveTimeoutRef = useRef<any>(null);
   const isSyncingRef = useRef<boolean>(false);
+  const isApplyingServerUpdateRef = useRef<boolean>(false);
 
-  // Sincronização Inteligente Bidirecional com o Servidor Central
+  // Refs de estado para garantir estabilidade e evitar loops infinitos de renderização
+  const piecesRef = useRef(pieces);
+  piecesRef.current = pieces;
+  const customersRef = useRef(customers);
+  customersRef.current = customers;
+  const salesRef = useRef(sales);
+  salesRef.current = sales;
+  const reservationsRef = useRef(reservations);
+  reservationsRef.current = reservations;
+  const categoriesRef = useRef(categories);
+  categoriesRef.current = categories;
+  const auditLogsRef = useRef(auditLogs);
+  auditLogsRef.current = auditLogs;
+  const storeSettingsRef = useRef(storeSettings);
+  storeSettingsRef.current = storeSettings;
+  const usersRef = useRef(users);
+  usersRef.current = users;
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
+  // Sincronização Inteligente com o Servidor Central
   const syncWithServer = useCallback(
-    async (forceUpload: boolean = false): Promise<{ success: boolean; message: string; count?: number }> => {
+    async (
+      forceUpload: boolean = false,
+      isManualClick: boolean = false
+    ): Promise<{ success: boolean; message: string; count?: number }> => {
       if (isSyncingRef.current) {
         return { success: true, message: 'Sincronização já em andamento...' };
       }
       isSyncingRef.current = true;
-      setSyncStatus('syncing');
+
+      // Somente altera o estado visual do botão ("Atualizando...") quando o usuário clicou manualmente no botão!
+      if (isManualClick) {
+        setSyncStatus('syncing');
+      }
 
       try {
-        // Obter estado atual do localStorage para garantir que nada salvo localmente se perca
-        let localPieces = pieces;
+        // Obter lista de peças excluídas para evitar ressuscitar itens deletados
+        let deletedPieceIds: string[] = [];
+        try {
+          const storedDelStr = localStorage.getItem('fmp_deleted_piece_ids');
+          if (storedDelStr) {
+            deletedPieceIds = JSON.parse(storedDelStr);
+          }
+        } catch {
+          // Fallback
+        }
+        const localDeletedSet = new Set(deletedPieceIds);
+
+        // Obter estado atual garantindo que peças deletadas não sejam reintroduzidas
+        let localPieces = piecesRef.current.filter(
+          (p) => !localDeletedSet.has(p.id) && !localDeletedSet.has(p.codigoInterno)
+        );
         try {
           const savedPiecesStr = localStorage.getItem(STORAGE_KEYS.PIECES);
           if (savedPiecesStr) {
             const parsed = JSON.parse(savedPiecesStr);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              localPieces = parsed;
+              localPieces = parsed.filter(
+                (p) => !localDeletedSet.has(p.id) && !localDeletedSet.has(p.codigoInterno)
+              );
             }
           }
         } catch {
@@ -342,13 +386,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         const payload = {
           clientPieces: localPieces,
-          clientCustomers: customers,
-          clientSales: sales,
-          clientReservations: reservations,
-          clientCategories: categories,
-          clientAuditLogs: auditLogs.slice(0, 50),
-          clientStoreSettings: storeSettings,
-          modifiedBy: currentUser ? currentUser.nome : 'Gerência',
+          clientCustomers: customersRef.current,
+          clientSales: salesRef.current,
+          clientReservations: reservationsRef.current,
+          clientCategories: categoriesRef.current,
+          clientAuditLogs: auditLogsRef.current.slice(0, 50),
+          clientStoreSettings: storeSettingsRef.current,
+          deletedPieceIds,
+          modifiedBy: currentUserRef.current ? currentUserRef.current.nome : 'Gerência',
           force: forceUpload,
         };
 
@@ -366,36 +411,76 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (data && data.success && data.database) {
           const db = data.database;
 
-          if (Array.isArray(db.pieces)) {
-            setPieces(db.pieces);
-            safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(db.pieces));
-            setServerPiecesCount(db.pieces.length);
+          // Atualiza lista de exclusões com dados do servidor
+          if (Array.isArray(db.deletedPieceIds)) {
+            try {
+              const merged = Array.from(new Set([...deletedPieceIds, ...db.deletedPieceIds]));
+              localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(merged));
+              deletedPieceIds = merged;
+            } catch {
+              // Fallback
+            }
           }
-          if (Array.isArray(db.categories)) {
+          const finalDeletedSet = new Set(deletedPieceIds);
+
+          isApplyingServerUpdateRef.current = true;
+
+          if (Array.isArray(db.pieces)) {
+            const cleanPieces = db.pieces.filter(
+              (p: any) => !finalDeletedSet.has(p.id) && !finalDeletedSet.has(p.codigoInterno)
+            );
+            if (JSON.stringify(piecesRef.current) !== JSON.stringify(cleanPieces)) {
+              setPieces(cleanPieces);
+              safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(cleanPieces));
+            }
+            setServerPiecesCount(cleanPieces.length);
+          }
+          if (
+            Array.isArray(db.categories) &&
+            JSON.stringify(categoriesRef.current) !== JSON.stringify(db.categories)
+          ) {
             setCategories(db.categories);
             safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(db.categories));
           }
-          if (Array.isArray(db.customers)) {
+          if (
+            Array.isArray(db.customers) &&
+            JSON.stringify(customersRef.current) !== JSON.stringify(db.customers)
+          ) {
             setCustomers(db.customers);
             safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(db.customers));
           }
-          if (Array.isArray(db.sales)) {
+          if (
+            Array.isArray(db.sales) &&
+            JSON.stringify(salesRef.current) !== JSON.stringify(db.sales)
+          ) {
             setSales(db.sales);
             safeSetItem(STORAGE_KEYS.SALES, JSON.stringify(db.sales));
           }
-          if (Array.isArray(db.reservations)) {
+          if (
+            Array.isArray(db.reservations) &&
+            JSON.stringify(reservationsRef.current) !== JSON.stringify(db.reservations)
+          ) {
             setReservations(db.reservations);
             safeSetItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(db.reservations));
           }
-          if (Array.isArray(db.users)) {
+          if (
+            Array.isArray(db.users) &&
+            JSON.stringify(usersRef.current) !== JSON.stringify(db.users)
+          ) {
             setUsers(db.users);
             safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(db.users));
           }
-          if (Array.isArray(db.auditLogs)) {
+          if (
+            Array.isArray(db.auditLogs) &&
+            JSON.stringify(auditLogsRef.current) !== JSON.stringify(db.auditLogs)
+          ) {
             setAuditLogs(db.auditLogs);
             safeSetItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(db.auditLogs));
           }
-          if (db.storeSettings) {
+          if (
+            db.storeSettings &&
+            JSON.stringify(storeSettingsRef.current) !== JSON.stringify(db.storeSettings)
+          ) {
             setStoreSettings(db.storeSettings);
             safeSetItem(STORAGE_KEYS.SETTINGS, JSON.stringify(db.storeSettings));
           }
@@ -404,10 +489,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const nowStr = new Date().toLocaleTimeString('pt-BR', {
             hour: '2-digit',
             minute: '2-digit',
-            second: '2-digit',
           });
           setLastSyncTime(nowStr);
-          setSyncStatus('synced');
+
+          // Se foi clique manual, confirma sucesso e retorna ao estado normal após 3 segundos
+          if (isManualClick) {
+            setSyncStatus('synced');
+            setTimeout(() => {
+              setSyncStatus('idle');
+            }, 3000);
+          }
 
           // Força atualização de Service Worker / Cache do navegador se presente
           if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -431,11 +522,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         }
 
-        setSyncStatus('error');
+        if (isManualClick) setSyncStatus('error');
         return { success: false, message: 'Dados inválidos recebidos do servidor.' };
       } catch (err: any) {
         console.warn('[Sync] Falha na sincronização:', err);
-        setSyncStatus('error');
+        if (isManualClick) setSyncStatus('error');
         return {
           success: false,
           message:
@@ -445,63 +536,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isSyncingRef.current = false;
       }
     },
-    [pieces, customers, sales, reservations, categories, auditLogs, storeSettings, currentUser]
+    [] // Referência estável sem recriar função
   );
 
   const forceCloudUpload = useCallback(async () => {
-    return syncWithServer(true);
+    return syncWithServer(true, true);
   }, [syncWithServer]);
 
-  // Envio automático em segundo plano para o banco central quando itens são adicionados/editados
+  // Envio automático em segundo plano para o banco central quando o usuário adiciona/edita itens
   useEffect(() => {
+    // Se a alteração de estado veio de uma sincronização do servidor, não precisa salvar de volta
+    if (isApplyingServerUpdateRef.current) {
+      isApplyingServerUpdateRef.current = false;
+      return;
+    }
+
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     saveTimeoutRef.current = setTimeout(() => {
+      let deletedPieceIds: string[] = [];
+      try {
+        const stored = localStorage.getItem('fmp_deleted_piece_ids');
+        if (stored) deletedPieceIds = JSON.parse(stored);
+      } catch {}
+
       fetch('/api/database/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pieces,
-          categories,
-          customers,
-          sales,
-          reservations,
-          users,
-          auditLogs: auditLogs.slice(0, 50),
-          storeSettings,
-          modifiedBy: currentUser ? currentUser.nome : 'Administrador',
+          pieces: piecesRef.current,
+          categories: categoriesRef.current,
+          customers: customersRef.current,
+          sales: salesRef.current,
+          reservations: reservationsRef.current,
+          users: usersRef.current,
+          auditLogs: auditLogsRef.current.slice(0, 50),
+          storeSettings: storeSettingsRef.current,
+          deletedPieceIds,
+          modifiedBy: currentUserRef.current ? currentUserRef.current.nome : 'Administrador',
         }),
       })
         .then((res) => res.json())
         .then((res) => {
-          if (res.success) {
+          if (res && res.success) {
             serverLastModifiedRef.current = res.lastModified;
             setLastSyncTime(
               new Date().toLocaleTimeString('pt-BR', {
                 hour: '2-digit',
                 minute: '2-digit',
-                second: '2-digit',
               })
             );
-            setSyncStatus('synced');
-            setServerPiecesCount(pieces.length);
+            setServerPiecesCount(piecesRef.current.length);
           }
         })
         .catch((err) => {
           console.warn('[AutoSave] Aviso: alteração mantida localmente, aguardando servidor:', err);
         });
-    }, 1500);
+    }, 2000);
 
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
   }, [pieces, categories, customers, sales, reservations, users, auditLogs, storeSettings]);
 
-  // Sincronização inicial e verificação periódica de alterações de outros administradores
+  // Sincronização inicial e verificação silenciosa periódica entre administradores
   useEffect(() => {
-    // Sincronização imediata no boot do app
-    syncWithServer(false);
+    // Sincronização inicial silenciosa uma única vez ao carregar o app
+    syncWithServer(false, false);
 
-    // Polling a cada 10 segundos para buscar novas joias salvas pelo outro administrador
+    // Verificação periódica leve a cada 20 segundos
     const interval = setInterval(async () => {
       try {
         const res = await fetch('/api/health');
@@ -512,34 +614,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             serverLastModifiedRef.current &&
             data.lastModified !== serverLastModifiedRef.current
           ) {
-            // O outro administrador cadastrou ou alterou dados! Atualiza tela
+            // Houve alteração no servidor feita por outro administrador!
             const dbRes = await fetch('/api/database');
             if (dbRes.ok) {
               const dbData = await dbRes.json();
               if (dbData.success && dbData.database) {
                 const db = dbData.database;
-                if (Array.isArray(db.pieces)) {
-                  setPieces(db.pieces);
-                  safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(db.pieces));
-                  setServerPiecesCount(db.pieces.length);
+                let activeDelList: string[] = [];
+                try {
+                  const stored = localStorage.getItem('fmp_deleted_piece_ids');
+                  if (stored) activeDelList = JSON.parse(stored);
+                } catch {}
+                if (Array.isArray(db.deletedPieceIds)) {
+                  activeDelList = Array.from(new Set([...activeDelList, ...db.deletedPieceIds]));
+                  try {
+                    localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(activeDelList));
+                  } catch {}
                 }
-                if (Array.isArray(db.customers)) {
+                const delSet = new Set(activeDelList);
+
+                isApplyingServerUpdateRef.current = true;
+
+                if (Array.isArray(db.pieces)) {
+                  const cleanPieces = db.pieces.filter(
+                    (p: any) => !delSet.has(p.id) && !delSet.has(p.codigoInterno)
+                  );
+                  if (JSON.stringify(piecesRef.current) !== JSON.stringify(cleanPieces)) {
+                    setPieces(cleanPieces);
+                    safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(cleanPieces));
+                    setServerPiecesCount(cleanPieces.length);
+                  }
+                }
+                if (
+                  Array.isArray(db.customers) &&
+                  JSON.stringify(customersRef.current) !== JSON.stringify(db.customers)
+                ) {
                   setCustomers(db.customers);
                   safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(db.customers));
                 }
-                if (Array.isArray(db.sales)) {
+                if (
+                  Array.isArray(db.sales) &&
+                  JSON.stringify(salesRef.current) !== JSON.stringify(db.sales)
+                ) {
                   setSales(db.sales);
                   safeSetItem(STORAGE_KEYS.SALES, JSON.stringify(db.sales));
                 }
-                if (Array.isArray(db.reservations)) {
+                if (
+                  Array.isArray(db.reservations) &&
+                  JSON.stringify(reservationsRef.current) !== JSON.stringify(db.reservations)
+                ) {
                   setReservations(db.reservations);
                   safeSetItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(db.reservations));
                 }
-                if (Array.isArray(db.categories)) {
+                if (
+                  Array.isArray(db.categories) &&
+                  JSON.stringify(categoriesRef.current) !== JSON.stringify(db.categories)
+                ) {
                   setCategories(db.categories);
                   safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(db.categories));
                 }
-                if (Array.isArray(db.users)) {
+                if (
+                  Array.isArray(db.users) &&
+                  JSON.stringify(usersRef.current) !== JSON.stringify(db.users)
+                ) {
                   setUsers(db.users);
                   safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(db.users));
                 }
@@ -556,10 +693,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   new Date().toLocaleTimeString('pt-BR', {
                     hour: '2-digit',
                     minute: '2-digit',
-                    second: '2-digit',
                   })
                 );
-                setSyncStatus('synced');
               }
             }
           }
@@ -567,10 +702,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch {
         // Ignora erros momentâneos de rede
       }
-    }, 10000);
+    }, 20000);
 
+    let lastFocusSync = 0;
     const handleWindowFocus = () => {
-      syncWithServer(false);
+      const now = Date.now();
+      if (now - lastFocusSync > 15000) {
+        lastFocusSync = now;
+        syncWithServer(false, false);
+      }
     };
 
     window.addEventListener('focus', handleWindowFocus);
@@ -968,41 +1108,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deletePiece = (id: string): { success: boolean; message: string } => {
-    const pieceToDelete = pieces.find((p) => p.id === id);
+    const pieceToDelete = pieces.find((p) => p.id === id || p.codigoInterno === id);
     if (!pieceToDelete) {
       return { success: false, message: 'Peça não encontrada no estoque.' };
     }
 
-    // Verificar se a peça está vinculada a alguma venda ativa
-    const linkedSale = sales.find((s) =>
-      s.status !== 'Cancelada' && s.itens.some((it) => it.pecaId === id)
+    const targetId = pieceToDelete.id;
+    const targetCode = pieceToDelete.codigoInterno;
+
+    // Remove do estoque local imediatamente
+    const updatedPieces = pieces.filter(
+      (p) => p.id !== targetId && p.codigoInterno !== targetCode
+    );
+    setPieces(updatedPieces);
+    safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(updatedPieces));
+
+    // Remove eventuais reservas ativas associadas à peça excluída
+    setReservations((prev) =>
+      prev.filter((r) => r.pecaId !== targetId && r.pecaCodigo !== targetCode)
     );
 
-    if (linkedSale) {
-      // Se a peça já foi vendida, inativa para proteger a contabilidade
-      updatePiece(id, {
-        status: 'Inativa',
-        observacoes: `Peça inativada em vez de excluída pois consta na venda ${linkedSale.numeroVenda}.`,
-      });
-      return {
-        success: true,
-        message: `A peça ${pieceToDelete.codigoInterno} possui vendas registradas (${linkedSale.numeroVenda}) e foi movida para o status "Inativa" para proteger o histórico financeiro.`,
-      };
+    // Registra tombstone no localStorage para evitar que seja ressuscitada em sincronizações
+    let activeDelList: string[] = [];
+    try {
+      const stored = localStorage.getItem('fmp_deleted_piece_ids') || '[]';
+      activeDelList = JSON.parse(stored);
+      if (!activeDelList.includes(targetId)) activeDelList.push(targetId);
+      if (targetCode && !activeDelList.includes(targetCode)) activeDelList.push(targetCode);
+      localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(activeDelList));
+    } catch {
+      // Fallback
     }
 
-    // Se não há venda vinculada, exclui do estoque
-    setPieces((prev) => prev.filter((p) => p.id !== id));
+    // Registra log de auditoria
     addAuditLog(
       'Exclusão de peça',
       `${pieceToDelete.codigoInterno} - ${pieceToDelete.nome}`,
       `Status: ${pieceToDelete.status} | Qtd: ${pieceToDelete.quantidade}`,
-      'Excluída do cadastro de estoque',
+      'Excluída do cadastro de estoque e replicada no servidor',
       `Excluída por ${currentUser ? currentUser.nome : 'Administrador'}`
     );
 
+    // Envia DELETE imediatamente para o servidor central
+    fetch(`/api/pieces/${encodeURIComponent(targetId)}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        codigoInterno: targetCode,
+        deletedBy: currentUser ? currentUser.nome : 'Administrador',
+      }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data && data.success) {
+          serverLastModifiedRef.current = data.lastModified;
+          setServerPiecesCount(data.piecesCount ?? updatedPieces.length);
+          setLastSyncTime(
+            new Date().toLocaleTimeString('pt-BR', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn('[Exclusão] Aviso ao comunicar exclusão ao servidor:', err);
+      });
+
     return {
       success: true,
-      message: `Peça ${pieceToDelete.codigoInterno} (${pieceToDelete.nome}) excluída com sucesso.`,
+      message: `Joia "${pieceToDelete.nome}" (${pieceToDelete.codigoInterno}) excluída com sucesso do estoque!`,
     };
   };
 

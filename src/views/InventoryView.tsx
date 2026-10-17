@@ -732,7 +732,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setDeletingPiece(piece)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeletingPiece(piece);
+                    }}
                     className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                     title="Excluir Peça do Estoque"
                   >
@@ -841,7 +844,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDeletingPiece(piece)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingPiece(piece);
+                          }}
                           className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
                           title="Excluir Peça"
                         >
@@ -1791,7 +1797,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <div className="flex items-center justify-between gap-2 pt-3 border-t border-stone-100">
               <button
                 type="button"
-                onClick={() => setDeletingPiece(editingPiece)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  if (editingPiece) {
+                    setDeletingPiece(editingPiece);
+                  }
+                }}
                 className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                 title="Excluir peça do cadastro"
               >
@@ -1827,15 +1839,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           if (!deletingPiece) return;
           const target = deletingPiece;
           const res = deletePiece(target.id);
-          if (editingPiece?.id === target.id) {
+          if (editingPiece && (editingPiece.id === target.id || editingPiece.codigoInterno === target.codigoInterno)) {
             setEditingPiece(null);
           }
           setDeletingPiece(null);
           setSuccessNotification(res.message);
           setTimeout(() => setSuccessNotification(null), 5000);
         }}
-        title={`Excluir Peça ${deletingPiece?.codigoInterno}`}
-        message={`Deseja realmente excluir a joia "${deletingPiece?.nome}" (${deletingPiece?.codigoInterno})? Esta ação remove a peça do estoque. Se ela possuir vendas registradas, será inativada para manter a proteção do histórico contábil.`}
+        title={deletingPiece ? `Excluir Joia ${deletingPiece.codigoInterno}` : 'Excluir Joia'}
+        message={
+          deletingPiece
+            ? `Deseja realmente excluir a joia "${deletingPiece.nome}" (${deletingPiece.codigoInterno})? Esta ação remove a peça permanentemente do estoque e replica a exclusão para todos os administradores.`
+            : ''
+        }
         confirmButtonText="Sim, Excluir Peça"
         confirmButtonVariant="danger"
       />

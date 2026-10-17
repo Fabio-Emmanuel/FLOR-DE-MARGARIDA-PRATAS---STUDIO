@@ -1,7 +1,7 @@
 {
-  "version": 2,
-  "lastModified": "2026-10-16T20:00:00.000Z",
-  "lastModifiedBy": "Sistema Flor de Margarida",
+  "version": 4,
+  "lastModified": "2026-10-17T00:54:45.754Z",
+  "lastModifiedBy": "Teste Admin",
   "pieces": [
     {
       "id": "fmp_cat_0001",
@@ -264,5 +264,6 @@
     "mensagemPadraoAgradecimento": "Obrigada por escolher a Flor de Margarida Pratas! Suas joias foram embaladas com muito carinho e acompanham certificado de autenticidade da Prata 925.",
     "chavePix": "contato@flordemargaridapratas.com.br",
     "bancoPix": "Banco Inter / NuBank"
-  }
+  },
+  "deletedPieceIds": []
 }

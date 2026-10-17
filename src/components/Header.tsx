@@ -36,7 +36,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   const handleUpdateApp = async () => {
-    const res = await syncWithServer(true);
+    const res = await syncWithServer(true, true);
     setSyncFeedback(res.message);
     setTimeout(() => {
       setSyncFeedback(null);
@@ -126,27 +126,37 @@ export const Header: React.FC<HeaderProps> = ({
               className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all border shadow-xs ${
                 syncStatus === 'syncing'
                   ? 'bg-amber-50 text-amber-800 border-amber-300 cursor-wait'
+                  : syncStatus === 'synced'
+                  ? 'bg-emerald-100/80 text-emerald-900 border-emerald-400'
                   : syncStatus === 'error'
                   ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
-                  : 'bg-emerald-50 hover:bg-emerald-100/90 text-emerald-800 border-emerald-300/80 active:scale-98'
+                  : 'bg-stone-50 hover:bg-stone-100/90 text-stone-800 border-stone-200 active:scale-98'
               }`}
               title="Atualizar App: Sincroniza em tempo real as joias e dados entre todos os administradores"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
-                  syncStatus === 'syncing'
-                    ? 'animate-spin text-amber-600'
-                    : 'text-emerald-700'
-                }`}
-              />
+              {syncStatus === 'syncing' ? (
+                <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 animate-spin text-amber-600" />
+              ) : syncStatus === 'synced' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-emerald-600" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-stone-600" />
+              )}
               <span className="hidden md:inline">
-                {syncStatus === 'syncing' ? 'Atualizando...' : 'Atualizar App'}
+                {syncStatus === 'syncing'
+                  ? 'Atualizando...'
+                  : syncStatus === 'synced'
+                  ? 'Sincronizado!'
+                  : 'Atualizar App'}
               </span>
               <span className="md:hidden">
-                {syncStatus === 'syncing' ? '...' : 'Atualizar'}
+                {syncStatus === 'syncing'
+                  ? '...'
+                  : syncStatus === 'synced'
+                  ? 'OK'
+                  : 'Atualizar'}
               </span>
               {lastSyncTime && (
-                <span className="hidden xl:inline text-[10px] text-emerald-700 font-normal border-l border-emerald-300/70 pl-1.5 ml-0.5">
+                <span className="hidden xl:inline text-[10px] text-stone-500 font-normal border-l border-stone-200 pl-1.5 ml-0.5">
                   {lastSyncTime}
                 </span>
               )}

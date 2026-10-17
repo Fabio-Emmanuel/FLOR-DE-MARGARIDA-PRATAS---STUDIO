@@ -1,0 +1,280 @@
+{
+  "version": 3,
+  "lastModified": "2026-10-17T00:54:35.078Z",
+  "lastModifiedBy": "Gerente",
+  "pieces": [
+    {
+      "id": "fmp_cat_0001",
+      "codigoInterno": "FMP-0001",
+      "nome": "Anel Solitário Zircônia Cravejada",
+      "categoria": "Anéis",
+      "tipoPrata": "Prata 925",
+      "tamanho": "Aro 16",
+      "quantidade": 4,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Anel solitário clássico em prata 925 com pedra de zircônia central lapidação brilhante 6mm.",
+      "colecaoModelo": "Linha Clássica Solitários",
+      "custoAquisicao": 45,
+      "precoVenda": 139.9,
+      "localizacaoFisica": "Bandeja A - Mostruário 1",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_001",
+          "data": "15/10/2026 10:00",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (4 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "fmp_cat_0002",
+      "codigoInterno": "FMP-0002",
+      "nome": "Brinco Argola Articulada Fio Redondo",
+      "categoria": "Brincos",
+      "tipoPrata": "Prata 925",
+      "tamanho": "Tamanho Único (18mm)",
+      "quantidade": 6,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1630019852942-f89202989a59?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Brinco de argola articulada com fecho click seguro, acabamento polido espelhado.",
+      "colecaoModelo": "Básicos Essenciais",
+      "custoAquisicao": 32,
+      "precoVenda": 89.9,
+      "localizacaoFisica": "Gaveta 2 - Argolas",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_002",
+          "data": "15/10/2026 10:15",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (6 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "fmp_cat_0003",
+      "codigoInterno": "FMP-0003",
+      "nome": "Colar Veneziana com Ponto de Luz",
+      "categoria": "Colares",
+      "tipoPrata": "Prata 925",
+      "tamanho": "45 cm",
+      "quantidade": 5,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Corrente veneziana fina 45cm com pingente ponto de luz zircônia cristal 5mm em prata de lei 925.",
+      "colecaoModelo": "Brilho Eterno",
+      "custoAquisicao": 38,
+      "precoVenda": 119,
+      "localizacaoFisica": "Expositor Central 1",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_003",
+          "data": "15/10/2026 10:30",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (5 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "fmp_cat_0004",
+      "codigoInterno": "FMP-0004",
+      "nome": "Pulseira Riviera Cravejada",
+      "categoria": "Pulseiras",
+      "tipoPrata": "Prata com Ródio",
+      "tamanho": "18 cm",
+      "quantidade": 3,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1611591475883-8a3bc32b35bc?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Pulseira riviera com zircônias lapidação brilhante 2mm e fecho de segurança joalheria com trava dupla.",
+      "colecaoModelo": "Linha Luxo Noite",
+      "custoAquisicao": 90,
+      "precoVenda": 279,
+      "localizacaoFisica": "Cofre Vitrine Principal",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_004",
+          "data": "15/10/2026 10:45",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (3 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "fmp_cat_0005",
+      "codigoInterno": "FMP-0005",
+      "nome": "Pingente Flor de Margarida Delicada",
+      "categoria": "Pingentes",
+      "tipoPrata": "Prata 925",
+      "tamanho": "Tamanho Único",
+      "quantidade": 8,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1535632066927-ab7c9ab60908?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Pingente ícone da marca Flor de Margarida com pétalas detalhadas em relevo e prata 925 polida.",
+      "colecaoModelo": "Coleção Assinatura Flor de Margarida",
+      "custoAquisicao": 24,
+      "precoVenda": 75,
+      "localizacaoFisica": "Bandeja B - Pingentes",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_005",
+          "data": "15/10/2026 11:00",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (8 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "fmp_cat_0006",
+      "codigoInterno": "FMP-0006",
+      "nome": "Tornozeleira Bolinhas Lisas e Regulador",
+      "categoria": "Tornozeleiras",
+      "tipoPrata": "Prata 925",
+      "tamanho": "24 cm (+ 3cm extensor)",
+      "quantidade": 5,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Tornozeleira delicada com mini esferas polidas e corrente extensora para ajuste perfeito.",
+      "colecaoModelo": "Verão e Praia",
+      "custoAquisicao": 28,
+      "precoVenda": 85,
+      "localizacaoFisica": "Bandeja C - Tornozeleiras",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_006",
+          "data": "15/10/2026 11:15",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (5 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "fmp_cat_0007",
+      "codigoInterno": "FMP-0007",
+      "nome": "Conjunto Gotas Zircônia Cristal (Colar + Brincos)",
+      "categoria": "Conjuntos",
+      "tipoPrata": "Prata 925",
+      "tamanho": "Tamanho Único",
+      "quantidade": 3,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1506630448388-4e683c67ddb0?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Conjunto completo composto por gargantilha veneziana com pingente gota e par de brincos gota correspondentes.",
+      "colecaoModelo": "Presentes Especiais",
+      "custoAquisicao": 68,
+      "precoVenda": 219,
+      "localizacaoFisica": "Estojo Especial Vitrine",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_007",
+          "data": "15/10/2026 11:30",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (3 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "fmp_cat_0008",
+      "codigoInterno": "FMP-0008",
+      "nome": "Anel Bali Boho Trabalho Envelhecido",
+      "categoria": "Anéis",
+      "tipoPrata": "Prata Bali 925",
+      "tamanho": "Aro 18",
+      "quantidade": 4,
+      "fotoPrincipal": "https://images.unsplash.com/photo-1603561591411-07134e71a2a9?auto=format&fit=crop&w=600&q=80",
+      "descricao": "Anel em estilo artesanal balinês com arabescos vazados e oxidação controlada que realça o relevo.",
+      "colecaoModelo": "Boho Chic Bali",
+      "custoAquisicao": 55,
+      "precoVenda": 159,
+      "localizacaoFisica": "Bandeja A - Mostruário 2",
+      "dataEntrada": "15/10/2026",
+      "status": "Disponível",
+      "historico": [
+        {
+          "id": "hist_008",
+          "data": "15/10/2026 11:45",
+          "tipo": "Cadastro",
+          "descricao": "Cadastro inicial de estoque (4 unidades)",
+          "usuario": "Fernanda Rocha"
+        }
+      ]
+    },
+    {
+      "id": "test_piece_123",
+      "codigoInterno": "TEST-001",
+      "nome": "Peça de Teste para Exclusão",
+      "categoria": "Anéis",
+      "tipoPrata": "Prata 925",
+      "quantidade": 1,
+      "precoVenda": 100,
+      "custoAquisicao": 50,
+      "status": "Disponível",
+      "historico": []
+    }
+  ],
+  "categories": [
+    "Anéis",
+    "Brincos",
+    "Colares",
+    "Pulseiras",
+    "Pingentes",
+    "Tornozeleiras",
+    "Conjuntos",
+    "Outros"
+  ],
+  "customers": [],
+  "sales": [],
+  "reservations": [],
+  "users": [
+    {
+      "id": "usr_1",
+      "nome": "Camila Margarida",
+      "email": "admin@flordemargarida.com.br",
+      "senha": "pratas123",
+      "ativo": true,
+      "ultimoAcesso": "16/10/2026 18:00",
+      "cargo": "Administrador"
+    },
+    {
+      "id": "usr_2",
+      "nome": "Fernanda Rocha",
+      "email": "gerencia@flordemargarida.com.br",
+      "senha": "pratas123",
+      "ativo": true,
+      "ultimoAcesso": "16/10/2026 19:30",
+      "cargo": "Administrador"
+    }
+  ],
+  "auditLogs": [
+    {
+      "id": "log_seed_001",
+      "dataHora": "16/10/2026 10:00:00",
+      "usuario": "Sistema Flor de Margarida",
+      "acao": "Sincronização em Nuvem",
+      "registroAfetado": "Estoque Central",
+      "observacao": "Banco de dados centralizado inicializado e replicado para todos os administradores."
+    }
+  ],
+  "storeSettings": {
+    "nomeLoja": "Flor de Margarida Pratas",
+    "cnpj": "48.912.345/0001-89",
+    "telefoneWhatsapp": "(11) 98765-4321",
+    "instagram": "@flordemargaridapratas",
+    "cidadeEstado": "São Paulo - SP",
+    "mensagemPadraoAgradecimento": "Obrigada por escolher a Flor de Margarida Pratas! Suas joias foram embaladas com muito carinho e acompanham certificado de autenticidade da Prata 925.",
+    "chavePix": "contato@flordemargaridapratas.com.br",
+    "bancoPix": "Banco Inter / NuBank"
+  }
+}

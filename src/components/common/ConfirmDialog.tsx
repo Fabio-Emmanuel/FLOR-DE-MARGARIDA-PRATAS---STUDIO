@@ -51,7 +51,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="md">
+    <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="md" zIndexClass="z-[70]">
       <div className="space-y-4">
         <div className="flex items-start gap-3.5">
           <div className="p-2.5 bg-rose-50 text-rose-600 rounded-xl shrink-0">
