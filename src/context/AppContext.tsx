@@ -158,6 +158,18 @@ interface AppContextType {
   serverPiecesCount: number;
   syncWithServer: (forceUpload?: boolean, isManualClick?: boolean) => Promise<{ success: boolean; message: string; count?: number }>;
   forceCloudUpload: () => Promise<{ success: boolean; message: string }>;
+
+  // Auditoria de Consistência e Cargas de Alta Volumetria
+  runConsistencyCheck: () => Promise<{
+    success: boolean;
+    healthy: boolean;
+    summary: any;
+    issues: string[];
+    repaired: string[];
+    message: string;
+  }>;
+  seedFullCatalog: () => Promise<{ success: boolean; message: string; count?: number }>;
+  seedContacts: () => Promise<{ success: boolean; message: string; count?: number }>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -234,39 +246,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       localStorage.setItem(key, value);
     } catch (err) {
-      console.warn(`[LocalStorage] Erro ao gravar chave "${key}":`, err);
+      console.warn(`[LocalStorage] Aviso de cota ao gravar chave "${key}":`, err);
       try {
-        // Aliviar histórico de auditoria se estiver grande
+        // Aliviar histórico de auditoria local se estiver grande para liberar espaço
         const logsStr = localStorage.getItem(STORAGE_KEYS.AUDIT_LOGS);
         if (logsStr) {
           const logs = JSON.parse(logsStr);
-          if (Array.isArray(logs) && logs.length > 15) {
-            localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(logs.slice(0, 10)));
+          if (Array.isArray(logs) && logs.length > 10) {
+            localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(logs.slice(0, 5)));
           }
         }
         localStorage.setItem(key, value);
-      } catch {
-        // Se ainda falhar por cota e for a lista de peças, previne crash sanitizando fotos base64 pesadas
-        if (key === STORAGE_KEYS.PIECES) {
-          try {
-            const parsed = JSON.parse(value);
-            if (Array.isArray(parsed)) {
-              const sanitized = parsed.map((p: Piece) => {
-                if (p.fotoPrincipal && p.fotoPrincipal.startsWith('data:image') && p.fotoPrincipal.length > 40000) {
-                  return {
-                    ...p,
-                    fotoPrincipal:
-                      'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
-                  };
-                }
-                return p;
-              });
-              localStorage.setItem(key, JSON.stringify(sanitized));
-            }
-          } catch {
-            // Fallback silencioso
-          }
-        }
+      } catch (e) {
+        // Nunca altera ou corrompe as fotos do usuário com presets!
+        // O servidor central /data/database.json e /data/uploads/ preservam todos os dados de alta volumetria.
+        console.warn(`[LocalStorage] Cota excedida no navegador para "${key}". Os dados estão preservados no servidor central.`, e);
       }
     }
   };
@@ -371,22 +365,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         const localDeletedSet = new Set(deletedPieceIds);
 
-        // Obter estado atual garantindo que peças deletadas não sejam reintroduzidas
+        // Obter estado atual das peças garantindo que peças deletadas não sejam reintroduzidas.
+        // O estado em memória piecesRef.current é a fonte autoritativa primária para evitar perdas
+        // caso o localStorage do navegador tenha atingido cota de armazenamento!
         let localPieces = piecesRef.current.filter(
           (p) => !localDeletedSet.has(p.id) && !localDeletedSet.has(p.codigoInterno)
         );
-        try {
-          const savedPiecesStr = localStorage.getItem(STORAGE_KEYS.PIECES);
-          if (savedPiecesStr) {
-            const parsed = JSON.parse(savedPiecesStr);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              localPieces = parsed.filter(
-                (p) => !localDeletedSet.has(p.id) && !localDeletedSet.has(p.codigoInterno)
-              );
+        // Se a memória estiver vazia (ex: primeiro carregamento sem dados em cache), consulta LocalStorage
+        if (localPieces.length === 0) {
+          try {
+            const savedPiecesStr = localStorage.getItem(STORAGE_KEYS.PIECES);
+            if (savedPiecesStr) {
+              const parsed = JSON.parse(savedPiecesStr);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                localPieces = parsed.filter(
+                  (p) => !localDeletedSet.has(p.id) && !localDeletedSet.has(p.codigoInterno)
+                );
+              }
             }
+          } catch {
+            // Fallback
           }
-        } catch {
-          // Fallback
         }
 
         const payload = {
@@ -761,8 +760,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Gerador de código sequencial para peças FMP-0001, FMP-0002...
   const getNextPieceCode = (): string => {
     let maxNum = 0;
-    if (Array.isArray(pieces)) {
-      for (const p of pieces) {
+    const piecesPool = Array.isArray(piecesRef.current) && piecesRef.current.length > 0 ? piecesRef.current : pieces;
+    if (Array.isArray(piecesPool)) {
+      for (const p of piecesPool) {
         if (p && typeof p.codigoInterno === 'string') {
           const match = p.codigoInterno.match(/FMP-(\d+)/);
           if (match && match[1]) {
@@ -772,6 +772,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     }
+    // Também inspeciona códigos excluídos para nunca reutilizar código excluído que colida com sincronização
+    try {
+      const storedDelStr = localStorage.getItem('fmp_deleted_piece_ids');
+      if (storedDelStr) {
+        const deletedIds = JSON.parse(storedDelStr);
+        if (Array.isArray(deletedIds)) {
+          for (const did of deletedIds) {
+            if (typeof did === 'string') {
+              const match = did.match(/FMP-(\d+)/);
+              if (match && match[1]) {
+                const num = parseInt(match[1], 10);
+                if (!isNaN(num) && num > maxNum) maxNum = num;
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+
     const nextNum = maxNum + 1;
     return `FMP-${String(nextNum).padStart(4, '0')}`;
   };
@@ -939,6 +958,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Peças
   const addPiece = (pieceData: Omit<Piece, 'id' | 'codigoInterno' | 'historico'>): Piece => {
     const codigoInterno = getNextPieceCode();
+    try {
+      const stored = localStorage.getItem('fmp_deleted_piece_ids');
+      if (stored) {
+        const arr = JSON.parse(stored);
+        if (Array.isArray(arr)) {
+          const filtered = arr.filter((x: string) => x !== codigoInterno);
+          localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(filtered));
+        }
+      }
+    } catch {}
+
     const quantidade = pieceData.quantidade !== undefined ? Math.max(1, Number(pieceData.quantidade) || 1) : 1;
     const precoVenda = Number(pieceData.precoVenda) || 0;
     const custoAquisicao = Number(pieceData.custoAquisicao) || 0;
@@ -994,6 +1024,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
       const nextCode = `FMP-${String(maxNum + 1).padStart(4, '0')}`;
+      try {
+        const stored = localStorage.getItem('fmp_deleted_piece_ids');
+        if (stored) {
+          const arr = JSON.parse(stored);
+          if (Array.isArray(arr)) {
+            const filtered = arr.filter((x: string) => x !== nextCode);
+            localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(filtered));
+          }
+        }
+      } catch {}
       const qtd = v.quantidade !== undefined ? Math.max(1, Number(v.quantidade) || 1) : Math.max(1, Number((basePiece as any).quantidade) || 1);
       const precoVenda = Number(v.precoVenda ?? basePiece.precoVenda) || 0;
       const custoAquisicao = Number(v.custoAquisicao ?? basePiece.custoAquisicao) || 0;
@@ -1893,6 +1933,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Configuração alterada', 'Banco de dados restaurado para os dados originais de demonstração.');
   };
 
+  const resetToInitialData = () => {
+    resetToDemoData();
+  };
+
   const exportBackupJSON = (): string => {
     const backup = {
       version: '1.0',
@@ -1948,8 +1992,92 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return importBackupJSON(jsonStr);
   };
 
-  const resetToInitialData = () => {
-    resetToDemoData();
+  // Diagnóstico e Auditoria de Consistência do Banco
+  const runConsistencyCheck = async () => {
+    try {
+      const res = await fetch('/api/database/consistency-check', { method: 'POST' });
+      const data = await res.json();
+      if (data && data.success) {
+        if (data.summary?.totalPieces) {
+          setServerPiecesCount(data.summary.totalPieces);
+        }
+        return data;
+      }
+      return {
+        success: false,
+        healthy: false,
+        summary: {},
+        issues: [data?.message || 'Falha ao consultar diagnóstico.'],
+        repaired: [],
+        message: 'Erro ao verificar consistência.',
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        healthy: false,
+        summary: {},
+        issues: [err?.message || 'Falha de conexão com o servidor.'],
+        repaired: [],
+        message: 'Falha ao conectar com o servidor.',
+      };
+    }
+  };
+
+  // Carga do Catálogo Completo (76 Joias)
+  const seedFullCatalog = async () => {
+    try {
+      const res = await fetch('/api/database/seed-full-catalog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          modifiedBy: currentUser ? currentUser.nome : 'Administrador',
+        }),
+      });
+      const data = await res.json();
+      if (data && data.success && data.database) {
+        if (Array.isArray(data.database.pieces)) {
+          setPieces(data.database.pieces);
+          safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(data.database.pieces));
+          setServerPiecesCount(data.database.pieces.length);
+        }
+        return {
+          success: true,
+          message: data.message || 'Catálogo completo carregado com sucesso!',
+          count: data.totalPieces,
+        };
+      }
+      return { success: false, message: data?.message || 'Erro ao carregar catálogo.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Falha na requisição ao servidor.' };
+    }
+  };
+
+  // Carga de Contatos (25 Clientes)
+  const seedContacts = async () => {
+    try {
+      const res = await fetch('/api/database/seed-contacts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          modifiedBy: currentUser ? currentUser.nome : 'Administrador',
+        }),
+      });
+      const data = await res.json();
+      if (data && data.success && data.database) {
+        if (Array.isArray(data.database.customers)) {
+          setCustomers(data.database.customers);
+          safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(data.database.customers));
+        }
+        return {
+          success: true,
+          message: data.message || 'Contatos carregados com sucesso!',
+          count: data.totalCustomers,
+        };
+      }
+      return { success: false, message: data?.message || 'Erro ao carregar contatos.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Falha na requisição ao servidor.' };
+    }
   };
 
   return (
@@ -2013,6 +2141,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         serverPiecesCount,
         syncWithServer,
         forceCloudUpload,
+
+        // Auditoria de Consistência e Cargas
+        runConsistencyCheck,
+        seedFullCatalog,
+        seedContacts,
       }}
     >
       {children}

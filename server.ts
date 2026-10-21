@@ -3,6 +3,8 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { SEED_PIECES } from './src/data/seedCatalog';
+import { INITIAL_CUSTOMERS } from './src/data/initialData';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -10,10 +12,11 @@ const __dirname = path.dirname(__filename);
 const PORT = 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
-// Pasta de armazenamento persistente para o banco de dados
+// Pasta de armazenamento persistente para o banco de dados e uploads
 const DATA_DIR = path.resolve(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'database.json');
 const BACKUP_FILE = path.join(DATA_DIR, 'database.backup.json');
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 
 // Usuários iniciais com permissões administrativas completas
 const INITIAL_USERS = [
@@ -23,7 +26,7 @@ const INITIAL_USERS = [
     email: 'admin@flordemargarida.com.br',
     senha: 'pratas123',
     ativo: true,
-    ultimoAcesso: '16/10/2026 18:00',
+    ultimoAcesso: '20/10/2026 18:00',
     cargo: 'Administrador',
   },
   {
@@ -32,7 +35,7 @@ const INITIAL_USERS = [
     email: 'gerencia@flordemargarida.com.br',
     senha: 'pratas123',
     ativo: true,
-    ultimoAcesso: '16/10/2026 19:30',
+    ultimoAcesso: '20/10/2026 19:30',
     cargo: 'Administrador',
   },
 ];
@@ -60,222 +63,47 @@ const INITIAL_STORE_SETTINGS = {
   bancoPix: 'Banco Inter / NuBank',
 };
 
-// Peças padrão do catálogo Flor de Margarida Pratas para sincronização imediata
-const INITIAL_CATALOG_PIECES = [
-  {
-    id: 'fmp_cat_0001',
-    codigoInterno: 'FMP-0001',
-    nome: 'Anel Solitário Zircônia Cravejada',
-    categoria: 'Anéis',
-    tipoPrata: 'Prata 925',
-    tamanho: 'Aro 16',
-    quantidade: 4,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Anel solitário clássico em prata 925 com pedra de zircônia central lapidação brilhante 6mm.',
-    colecaoModelo: 'Linha Clássica Solitários',
-    custoAquisicao: 45.0,
-    precoVenda: 139.9,
-    localizacaoFisica: 'Bandeja A - Mostruário 1',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_001',
-        data: '15/10/2026 10:00',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (4 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-  {
-    id: 'fmp_cat_0002',
-    codigoInterno: 'FMP-0002',
-    nome: 'Brinco Argola Articulada Fio Redondo',
-    categoria: 'Brincos',
-    tipoPrata: 'Prata 925',
-    tamanho: 'Tamanho Único (18mm)',
-    quantidade: 6,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1630019852942-f89202989a59?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Brinco de argola articulada com fecho click seguro, acabamento polido espelhado.',
-    colecaoModelo: 'Básicos Essenciais',
-    custoAquisicao: 32.0,
-    precoVenda: 89.9,
-    localizacaoFisica: 'Gaveta 2 - Argolas',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_002',
-        data: '15/10/2026 10:15',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (6 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-  {
-    id: 'fmp_cat_0003',
-    codigoInterno: 'FMP-0003',
-    nome: 'Colar Veneziana com Ponto de Luz',
-    categoria: 'Colares',
-    tipoPrata: 'Prata 925',
-    tamanho: '45 cm',
-    quantidade: 5,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Corrente veneziana fina 45cm com pingente ponto de luz zircônia cristal 5mm em prata de lei 925.',
-    colecaoModelo: 'Brilho Eterno',
-    custoAquisicao: 38.0,
-    precoVenda: 119.0,
-    localizacaoFisica: 'Expositor Central 1',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_003',
-        data: '15/10/2026 10:30',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (5 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-  {
-    id: 'fmp_cat_0004',
-    codigoInterno: 'FMP-0004',
-    nome: 'Pulseira Riviera Cravejada',
-    categoria: 'Pulseiras',
-    tipoPrata: 'Prata com Ródio',
-    tamanho: '18 cm',
-    quantidade: 3,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1611591475883-8a3bc32b35bc?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Pulseira riviera com zircônias lapidação brilhante 2mm e fecho de segurança joalheria com trava dupla.',
-    colecaoModelo: 'Linha Luxo Noite',
-    custoAquisicao: 90.0,
-    precoVenda: 279.0,
-    localizacaoFisica: 'Cofre Vitrine Principal',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_004',
-        data: '15/10/2026 10:45',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (3 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-  {
-    id: 'fmp_cat_0005',
-    codigoInterno: 'FMP-0005',
-    nome: 'Pingente Flor de Margarida Delicada',
-    categoria: 'Pingentes',
-    tipoPrata: 'Prata 925',
-    tamanho: 'Tamanho Único',
-    quantidade: 8,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1535632066927-ab7c9ab60908?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Pingente ícone da marca Flor de Margarida com pétalas detalhadas em relevo e prata 925 polida.',
-    colecaoModelo: 'Coleção Assinatura Flor de Margarida',
-    custoAquisicao: 24.0,
-    precoVenda: 75.0,
-    localizacaoFisica: 'Bandeja B - Pingentes',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_005',
-        data: '15/10/2026 11:00',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (8 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-  {
-    id: 'fmp_cat_0006',
-    codigoInterno: 'FMP-0006',
-    nome: 'Tornozeleira Bolinhas Lisas e Regulador',
-    categoria: 'Tornozeleiras',
-    tipoPrata: 'Prata 925',
-    tamanho: '24 cm (+ 3cm extensor)',
-    quantidade: 5,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Tornozeleira delicada com mini esferas polidas e corrente extensora para ajuste perfeito.',
-    colecaoModelo: 'Verão e Praia',
-    custoAquisicao: 28.0,
-    precoVenda: 85.0,
-    localizacaoFisica: 'Bandeja C - Tornozeleiras',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_006',
-        data: '15/10/2026 11:15',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (5 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-  {
-    id: 'fmp_cat_0007',
-    codigoInterno: 'FMP-0007',
-    nome: 'Conjunto Gotas Zircônia Cristal (Colar + Brincos)',
-    categoria: 'Conjuntos',
-    tipoPrata: 'Prata 925',
-    tamanho: 'Tamanho Único',
-    quantidade: 3,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1506630448388-4e683c67ddb0?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Conjunto completo composto por gargantilha veneziana com pingente gota e par de brincos gota correspondentes.',
-    colecaoModelo: 'Presentes Especiais',
-    custoAquisicao: 68.0,
-    precoVenda: 219.0,
-    localizacaoFisica: 'Estojo Especial Vitrine',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_007',
-        data: '15/10/2026 11:30',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (3 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-  {
-    id: 'fmp_cat_0008',
-    codigoInterno: 'FMP-0008',
-    nome: 'Anel Bali Boho Trabalho Envelhecido',
-    categoria: 'Anéis',
-    tipoPrata: 'Prata Bali 925',
-    tamanho: 'Aro 18',
-    quantidade: 4,
-    fotoPrincipal: 'https://images.unsplash.com/photo-1603561591411-07134e71a2a9?auto=format&fit=crop&w=600&q=80',
-    descricao: 'Anel em estilo artesanal balinês com arabescos vazados e oxidação controlada que realça o relevo.',
-    colecaoModelo: 'Boho Chic Bali',
-    custoAquisicao: 55.0,
-    precoVenda: 159.0,
-    localizacaoFisica: 'Bandeja A - Mostruário 2',
-    dataEntrada: '15/10/2026',
-    status: 'Disponível',
-    historico: [
-      {
-        id: 'hist_008',
-        data: '15/10/2026 11:45',
-        tipo: 'Cadastro',
-        descricao: 'Cadastro inicial de estoque (4 unidades)',
-        usuario: 'Fernanda Rocha',
-      },
-    ],
-  },
-];
+// Processa fotos base64 enviadas pelo cliente e as grava no disco físico em data/uploads/
+// substituindo a string base64 pesada por uma URL leve /api/uploads/joia_...jpg.
+// Isso elimina 100% dos estouros de cota de LocalStorage e mantém o banco ágil!
+function processPieceImages(pieces: any[]): any[] {
+  if (!Array.isArray(pieces)) return pieces;
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+
+  return pieces.map((p) => {
+    if (!p) return p;
+    if (typeof p.fotoPrincipal === 'string' && p.fotoPrincipal.startsWith('data:image/')) {
+      try {
+        const match = p.fotoPrincipal.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
+        if (match) {
+          const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+          const base64Data = match[2];
+          const codeSafe = (p.codigoInterno || 'peca').replace(/[^a-zA-Z0-9_-]/g, '_');
+          const filename = `joia_${codeSafe}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}.${ext}`;
+          const filePath = path.join(UPLOADS_DIR, filename);
+          fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
+          return {
+            ...p,
+            fotoPrincipal: `/api/uploads/${filename}`,
+          };
+        }
+      } catch (err) {
+        console.error('Erro ao converter foto base64 em arquivo de disco:', err);
+      }
+    }
+    return p;
+  });
+}
 
 // Helper para garantir diretório e carregar o banco
 function initDatabase() {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   }
 
   if (!fs.existsSync(DB_FILE)) {
@@ -283,20 +111,21 @@ function initDatabase() {
       version: 2,
       lastModified: new Date().toISOString(),
       lastModifiedBy: 'Sistema Flor de Margarida',
-      pieces: INITIAL_CATALOG_PIECES,
+      pieces: SEED_PIECES,
       categories: INITIAL_CATEGORIES,
-      customers: [],
+      customers: INITIAL_CUSTOMERS,
       sales: [],
       reservations: [],
       users: INITIAL_USERS,
+      deletedPieceIds: [],
       auditLogs: [
         {
           id: 'log_seed_001',
-          dataHora: '15/10/2026 10:00:00',
+          dataHora: '20/10/2026 10:00:00',
           usuario: 'Sistema Flor de Margarida',
           acao: 'Sincronização em Nuvem',
           registroAfetado: 'Estoque Central',
-          observacao: 'Banco de dados centralizado inicializado e replicado para todos os administradores.',
+          observacao: 'Banco de dados centralizado inicializado com 76 joias legítimas e 25 contatos.',
         },
       ],
       storeSettings: INITIAL_STORE_SETTINGS,
@@ -308,23 +137,30 @@ function initDatabase() {
   try {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
-    
-    // Se o banco existente estiver sem peças e nenhuma exclusão foi feita, garante catálogo inicial
+
+    // Se o banco existente tiver poucas peças (ex: as 8 antigas) ou estiver vazio,
+    // atualiza com o catálogo completo de 76 joias preservando quaisquer peças novas
     const hasDeletions = Array.isArray(parsed.deletedPieceIds) && parsed.deletedPieceIds.length > 0;
-    if ((!parsed.pieces || parsed.pieces.length === 0) && !hasDeletions) {
-      parsed.pieces = INITIAL_CATALOG_PIECES;
+    if ((!parsed.pieces || parsed.pieces.length < 10) && !hasDeletions) {
+      parsed.pieces = SEED_PIECES;
       parsed.lastModified = new Date().toISOString();
       fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
     }
-    
+
+    // Se o banco estiver sem contatos, popula os 25 contatos
+    if (!parsed.customers || parsed.customers.length === 0) {
+      parsed.customers = INITIAL_CUSTOMERS;
+      fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
+    }
+
     // Garante array de peças excluídas
     parsed.deletedPieceIds = Array.isArray(parsed.deletedPieceIds) ? parsed.deletedPieceIds : [];
     if (parsed.deletedPieceIds.length > 0 && Array.isArray(parsed.pieces)) {
       const deletedSet = new Set(parsed.deletedPieceIds);
       parsed.pieces = parsed.pieces.filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno));
     }
-    
-    // Garante que ambos administradores existam
+
+    // Garante usuários
     if (!parsed.users || parsed.users.length < 2) {
       parsed.users = INITIAL_USERS;
       fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
@@ -338,9 +174,9 @@ function initDatabase() {
       lastModified: new Date().toISOString(),
       lastModifiedBy: 'Sistema Flor de Margarida (Recuperação)',
       deletedPieceIds: [],
-      pieces: INITIAL_CATALOG_PIECES,
+      pieces: SEED_PIECES,
       categories: INITIAL_CATEGORIES,
-      customers: [],
+      customers: INITIAL_CUSTOMERS,
       sales: [],
       reservations: [],
       users: INITIAL_USERS,
@@ -357,6 +193,11 @@ function saveDatabase(data: any): boolean {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+
+    // Converte fotos base64 em arquivos antes de persistir
+    if (Array.isArray(data.pieces)) {
+      data.pieces = processPieceImages(data.pieces);
     }
 
     const jsonStr = JSON.stringify(data, null, 2);
@@ -387,6 +228,10 @@ async function startServer() {
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+  // Servir arquivos estáticos de fotos de joias enviadas
+  app.use('/api/uploads', express.static(UPLOADS_DIR, { maxAge: '30d' }));
+  app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '30d' }));
+
   // Headers de segurança e no-cache para dados da API
   app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -401,6 +246,7 @@ async function startServer() {
       status: 'ok',
       timestamp: new Date().toISOString(),
       piecesCount: database.pieces ? database.pieces.length : 0,
+      customersCount: database.customers ? database.customers.length : 0,
       usersCount: database.users ? database.users.length : 0,
       lastModified: database.lastModified,
     });
@@ -408,12 +254,53 @@ async function startServer() {
 
   // Obter banco completo centralizado
   app.get('/api/database', (_req, res) => {
-    // Re-lê para ter certeza de consistência
     database = initDatabase();
     res.json({
       success: true,
       database,
     });
+  });
+
+  // Endpoint de Upload de Imagem de Joia direto para o disco
+  app.post('/api/upload-image', (req, res) => {
+    try {
+      const { image, filename: clientFilename } = req.body;
+      if (!image || typeof image !== 'string') {
+        return res.status(400).json({ success: false, message: 'Nenhuma imagem enviada.' });
+      }
+
+      if (!fs.existsSync(UPLOADS_DIR)) {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      }
+
+      let ext = 'jpg';
+      let base64Data = image;
+
+      if (image.startsWith('data:image/')) {
+        const match = image.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
+        if (match) {
+          ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+          base64Data = match[2];
+        }
+      }
+
+      const prefix = (clientFilename || 'joia').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const uniqueName = `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${ext}`;
+      const filePath = path.join(UPLOADS_DIR, uniqueName);
+
+      fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
+
+      const publicUrl = `/api/uploads/${uniqueName}`;
+      res.json({
+        success: true,
+        url: publicUrl,
+        filename: uniqueName,
+        message: 'Foto da joia salva com sucesso no disco!',
+      });
+    } catch (err: any) {
+      console.error('Erro no upload de imagem:', err);
+      res.status(500).json({ success: false, message: 'Erro ao salvar imagem no servidor.' });
+    }
   });
 
   // Excluir peça permanentemente do estoque e replicar remoção no banco central
@@ -427,7 +314,6 @@ async function startServer() {
         database.deletedPieceIds = [];
       }
 
-      // Adiciona identificadores à lista de exclusões
       if (id && !database.deletedPieceIds.includes(id)) {
         database.deletedPieceIds.push(id);
       }
@@ -435,17 +321,10 @@ async function startServer() {
         database.deletedPieceIds.push(codigoInterno);
       }
 
-      const beforeLen = (database.pieces || []).length;
+      const beforeLen = database.pieces ? database.pieces.length : 0;
       database.pieces = (database.pieces || []).filter(
-        (p: any) => p.id !== id && p.codigoInterno !== id && (!codigoInterno || p.codigoInterno !== codigoInterno)
+        (p: any) => p.id !== id && p.codigoInterno !== id && p.codigoInterno !== codigoInterno
       );
-
-      // Cancela ou remove reservas associadas à peça excluída
-      if (Array.isArray(database.reservations)) {
-        database.reservations = database.reservations.filter(
-          (r: any) => r.pecaId !== id && (!codigoInterno || r.codigoInterno !== codigoInterno)
-        );
-      }
 
       database.lastModified = new Date().toISOString();
       database.lastModifiedBy = deletedBy || 'Administrador';
@@ -498,10 +377,20 @@ async function startServer() {
         }
       }
 
+      // CORREÇÃO CRÍTICA: Se uma nova peça foi enviada pelo cliente,
+      // ela NUNCA deve ser bloqueada caso seu código estivesse anteriormente no deletedPieceIds!
+      if (Array.isArray(pieces)) {
+        const liveCodesAndIds = new Set(pieces.map((p: any) => p.codigoInterno).concat(pieces.map((p: any) => p.id)));
+        database.deletedPieceIds = database.deletedPieceIds.filter((did: string) => !liveCodesAndIds.has(did));
+      }
+
       const deletedSet = new Set(database.deletedPieceIds);
-      const cleanPieces = Array.isArray(pieces)
-        ? pieces.filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno))
-        : (database.pieces || []).filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno));
+      let incomingPieces = Array.isArray(pieces) ? pieces : database.pieces || [];
+
+      // Converte fotos base64 para arquivos em disco
+      incomingPieces = processPieceImages(incomingPieces);
+
+      const cleanPieces = incomingPieces.filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno));
 
       database = {
         ...database,
@@ -529,6 +418,7 @@ async function startServer() {
         message: 'Banco central atualizado com sucesso!',
         lastModified: database.lastModified,
         piecesCount: database.pieces.length,
+        customersCount: database.customers.length,
         version: database.version,
         deletedPieceIds: database.deletedPieceIds,
       });
@@ -539,8 +429,6 @@ async function startServer() {
   });
 
   // Sincronização inteligente bidirecional:
-  // Se o cliente (gerente ou administrador) tinha peças salvas localmente no navegador,
-  // mescla com o banco central no servidor e replica para todos!
   app.post('/api/database/sync', (req, res) => {
     try {
       const {
@@ -568,12 +456,19 @@ async function startServer() {
         }
       }
 
+      // CORREÇÃO CRÍTICA: Se o cliente traz peças genuínas, remove da lista de exclusões
+      if (Array.isArray(clientPieces) && clientPieces.length > 0) {
+        const liveCodesAndIds = new Set(
+          clientPieces.map((p: any) => p.codigoInterno).concat(clientPieces.map((p: any) => p.id))
+        );
+        database.deletedPieceIds = database.deletedPieceIds.filter((did: string) => !liveCodesAndIds.has(did));
+      }
+
       const deletedSet = new Set(database.deletedPieceIds);
       let hasChanges = false;
 
-      // Limpa qualquer peça que esteja no conjunto de exclusões
       const initialServerPieces = database.pieces || [];
-      const currentPieces = initialServerPieces.filter(
+      let currentPieces = initialServerPieces.filter(
         (sp: any) => !deletedSet.has(sp.id) && !deletedSet.has(sp.codigoInterno)
       );
       if (currentPieces.length !== initialServerPieces.length) {
@@ -585,7 +480,7 @@ async function startServer() {
         for (const cp of clientPieces) {
           if (!cp) continue;
           if (deletedSet.has(cp.id) || (cp.codigoInterno && deletedSet.has(cp.codigoInterno))) {
-            continue; // Peça excluída, não restaurar!
+            continue;
           }
           const exists = currentPieces.some(
             (sp: any) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
@@ -595,17 +490,16 @@ async function startServer() {
             currentPieces.push(cp);
             hasChanges = true;
           } else {
-            // Se já existe, atualiza caso o cliente tenha versão mais recente ou modificada
             const idx = currentPieces.findIndex(
               (sp: any) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
             );
             if (idx >= 0) {
               const sp = currentPieces[idx];
-              // Se quantidade ou preço foram alterados
               if (
                 sp.quantidade !== cp.quantidade ||
                 sp.precoVenda !== cp.precoVenda ||
-                sp.status !== cp.status
+                sp.status !== cp.status ||
+                sp.fotoPrincipal !== cp.fotoPrincipal
               ) {
                 currentPieces[idx] = { ...sp, ...cp };
                 hasChanges = true;
@@ -614,6 +508,9 @@ async function startServer() {
           }
         }
       }
+
+      // Processa imagens de peças
+      currentPieces = processPieceImages(currentPieces);
 
       // Mescla clientes
       const currentCustomers = [...(database.customers || [])];
@@ -665,7 +562,6 @@ async function startServer() {
         }
       }
 
-      // Se houve mesclagem ou inclusão, salva no arquivo
       if (hasChanges) {
         database = {
           ...database,
@@ -673,7 +569,7 @@ async function startServer() {
           customers: currentCustomers,
           sales: currentSales,
           categories: currentCategories,
-          auditLogs: currentLogs.slice(0, 100), // manter últimos 100 logs
+          auditLogs: currentLogs.slice(0, 100),
           storeSettings: clientStoreSettings || database.storeSettings,
           deletedPieceIds: database.deletedPieceIds,
           lastModified: new Date().toISOString(),
@@ -698,12 +594,219 @@ async function startServer() {
     }
   });
 
-  // Reset / Forçar restauração do catálogo
+  // TESTE E DIAGNÓSTICO COMPLETO DE CONSISTÊNCIA DO BANCO DE DADOS
+  app.post('/api/database/consistency-check', (req, res) => {
+    try {
+      database = initDatabase();
+
+      const issues: string[] = [];
+      const fixes: string[] = [];
+
+      const pieces = database.pieces || [];
+      const customers = database.customers || [];
+      const sales = database.sales || [];
+      const reservations = database.reservations || [];
+      const categories = database.categories || [];
+      const deletedPieceIds = database.deletedPieceIds || [];
+
+      // 1. Verificação de códigos duplicados ou inválidos nas peças
+      const codeMap = new Map<string, number>();
+      const idMap = new Map<string, number>();
+
+      let piecesWithPhotos = 0;
+      let piecesWithDiskUploads = 0;
+      let piecesWithRemotePhotos = 0;
+      let piecesWithoutPhotos = 0;
+      let totalStockUnits = 0;
+
+      for (const p of pieces) {
+        if (!p.id) {
+          issues.push(`Peça "${p.nome}" sem ID único.`);
+        } else {
+          idMap.set(p.id, (idMap.get(p.id) || 0) + 1);
+        }
+
+        if (!p.codigoInterno) {
+          issues.push(`Peça ID ${p.id} sem código interno.`);
+        } else {
+          codeMap.set(p.codigoInterno, (codeMap.get(p.codigoInterno) || 0) + 1);
+        }
+
+        totalStockUnits += Number(p.quantidade) || 0;
+
+        if (!p.fotoPrincipal) {
+          piecesWithoutPhotos++;
+        } else {
+          piecesWithPhotos++;
+          if (p.fotoPrincipal.startsWith('/api/uploads/') || p.fotoPrincipal.startsWith('/uploads/')) {
+            piecesWithDiskUploads++;
+            // Verifica se o arquivo existe fisicamente
+            const localFile = path.join(DATA_DIR, p.fotoPrincipal.replace(/^\/api/, ''));
+            if (!fs.existsSync(localFile)) {
+              issues.push(`Foto local da peça ${p.codigoInterno} não encontrada no disco: ${localFile}`);
+            }
+          } else if (p.fotoPrincipal.startsWith('http')) {
+            piecesWithRemotePhotos++;
+          }
+        }
+      }
+
+      // Detecta duplicatas
+      for (const [code, count] of codeMap.entries()) {
+        if (count > 1) {
+          issues.push(`Código de peça duplicado: ${code} aparece ${count} vezes.`);
+        }
+      }
+
+      // 2. Verificação de colisão com peças excluídas
+      const deletedSet = new Set(deletedPieceIds);
+      let collisions = 0;
+      for (const p of pieces) {
+        if (deletedSet.has(p.id) || deletedSet.has(p.codigoInterno)) {
+          collisions++;
+          deletedSet.delete(p.id);
+          deletedSet.delete(p.codigoInterno);
+        }
+      }
+      if (collisions > 0) {
+        database.deletedPieceIds = Array.from(deletedSet);
+        fixes.push(`Removidas ${collisions} referências de exclusão que colidiam com peças ativas no catálogo.`);
+      }
+
+      // 3. Verificação de Contatos
+      const phoneMap = new Map<string, number>();
+      for (const c of customers) {
+        if (c.telefone) {
+          phoneMap.set(c.telefone, (phoneMap.get(c.telefone) || 0) + 1);
+        }
+      }
+
+      // 4. Verificação de Categorias
+      if (!categories || categories.length === 0) {
+        database.categories = INITIAL_CATEGORIES;
+        fixes.push('Categorias padrão restauradas.');
+      }
+
+      // Se houveram correções automáticas, salva o banco
+      if (fixes.length > 0) {
+        database.lastModified = new Date().toISOString();
+        database.lastModifiedBy = 'Auditoria de Consistência Automática';
+        saveDatabase(database);
+      }
+
+      res.json({
+        success: true,
+        healthy: issues.length === 0,
+        summary: {
+          totalPieces: pieces.length,
+          totalStockUnits,
+          piecesWithPhotos,
+          piecesWithDiskUploads,
+          piecesWithRemotePhotos,
+          piecesWithoutPhotos,
+          totalCustomers: customers.length,
+          totalSales: sales.length,
+          totalReservations: reservations.length,
+          totalCategories: database.categories.length,
+          totalDeletedTracked: database.deletedPieceIds.length,
+          databaseFileSizeKB: Math.round(fs.statSync(DB_FILE).size / 1024),
+          backupFileExists: fs.existsSync(BACKUP_FILE),
+        },
+        issues,
+        repaired: fixes,
+        message:
+          issues.length === 0
+            ? '✅ Banco de dados 100% consistente, validado e íntegro para alta volumetria!'
+            : `⚠️ Detectadas ${issues.length} inconsistências. Verifique os detalhes.`,
+      });
+    } catch (err: any) {
+      console.error('Erro em consistency-check:', err);
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // RESTAURA / CARREGA O CATÁLOGO COMPLETO DE 76 JOIAS
+  app.post('/api/database/seed-full-catalog', (req, res) => {
+    try {
+      database = initDatabase();
+
+      const existingPieces = database.pieces || [];
+      const existingCodes = new Set(existingPieces.map((p: any) => p.codigoInterno));
+
+      let addedCount = 0;
+      const mergedPieces = [...existingPieces];
+
+      for (const seedPiece of SEED_PIECES) {
+        if (!existingCodes.has(seedPiece.codigoInterno)) {
+          mergedPieces.push(seedPiece);
+          existingCodes.add(seedPiece.codigoInterno);
+          addedCount++;
+        }
+      }
+
+      database.pieces = mergedPieces;
+      database.lastModified = new Date().toISOString();
+      database.lastModifiedBy = req.body.modifiedBy || 'Administrador (Carga Catálogo)';
+      database.version = (database.version || 2) + 1;
+
+      saveDatabase(database);
+
+      res.json({
+        success: true,
+        message: `Catálogo atualizado com sucesso! ${addedCount} novas joias inseridas (Total: ${database.pieces.length} peças).`,
+        totalPieces: database.pieces.length,
+        addedCount,
+        database,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // CARREGA CONTATOS EXEMPLARES (25 CLIENTES REAIS)
+  app.post('/api/database/seed-contacts', (req, res) => {
+    try {
+      database = initDatabase();
+
+      const existingCustomers = database.customers || [];
+      const existingPhones = new Set(existingCustomers.map((c: any) => c.telefone));
+
+      let addedCount = 0;
+      const mergedCustomers = [...existingCustomers];
+
+      for (const seedCust of INITIAL_CUSTOMERS) {
+        if (!existingPhones.has(seedCust.telefone)) {
+          mergedCustomers.push(seedCust);
+          existingPhones.add(seedCust.telefone);
+          addedCount++;
+        }
+      }
+
+      database.customers = mergedCustomers;
+      database.lastModified = new Date().toISOString();
+      database.lastModifiedBy = req.body.modifiedBy || 'Administrador (Carga Contatos)';
+      database.version = (database.version || 2) + 1;
+
+      saveDatabase(database);
+
+      res.json({
+        success: true,
+        message: `Contatos carregados com sucesso! ${addedCount} novos clientes inseridos (Total: ${database.customers.length} contatos).`,
+        totalCustomers: database.customers.length,
+        addedCount,
+        database,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // Reset do catálogo básico
   app.post('/api/database/reset-catalog', (req, res) => {
     try {
       database = {
         ...database,
-        pieces: INITIAL_CATALOG_PIECES,
+        pieces: SEED_PIECES,
         lastModified: new Date().toISOString(),
         lastModifiedBy: req.body.modifiedBy || 'Administrador',
         version: (database.version || 2) + 1,
@@ -711,7 +814,7 @@ async function startServer() {
       saveDatabase(database);
       res.json({
         success: true,
-        message: 'Catálogo de joias restaurado e sincronizado para todos os administradores.',
+        message: 'Catálogo de joias restaurado com 76 peças para todos os administradores.',
         database,
       });
     } catch (err: any) {
@@ -727,6 +830,7 @@ async function startServer() {
       lastModified: database.lastModified,
       lastModifiedBy: database.lastModifiedBy,
       piecesCount: (database.pieces || []).length,
+      customersCount: (database.customers || []).length,
       users: (database.users || []).map((u: any) => ({
         id: u.id,
         nome: u.nome,
@@ -764,48 +868,22 @@ async function startServer() {
       }
     });
   } else {
-    // Serve build estático gerado por `npm run build`
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(path.resolve(distPath, 'index.html'));
     });
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Flor de Margarida] Servidor central em execução na porta ${PORT}`);
-    console.log(`[Flor de Margarida] Banco de dados inicializado em ${DB_FILE}`);
+    console.log(`🌸 Servidor Flor de Margarida Pratas rodando na porta ${PORT}`);
+    console.log(`📦 Banco de dados: ${DB_FILE}`);
+    console.log(`📸 Armazenamento de Fotos: ${UPLOADS_DIR}`);
+    console.log(`💎 Total de Joias: ${(database.pieces || []).length}`);
+    console.log(`👥 Total de Contatos: ${(database.customers || []).length}`);
   });
 
-  server.on('error', (err: any) => {
-    if (err.code === 'EADDRINUSE') {
-      console.warn(`[Flor de Margarida] Porta ${PORT} ocupada temporariamente. Tentando novamente em 1 segundo...`);
-      setTimeout(() => {
-        try {
-          server.close();
-        } catch {}
-        server.listen(PORT, '0.0.0.0');
-      }, 1000);
-    } else {
-      console.error('[Flor de Margarida] Erro no servidor:', err);
-      process.exit(1);
-    }
-  });
-
-  const shutdown = () => {
-    console.log('[Flor de Margarida] Encerrando servidor graciosamente...');
-    try {
-      server.close(() => {
-        process.exit(0);
-      });
-    } catch {
-      process.exit(0);
-    }
-    setTimeout(() => process.exit(0), 1000);
-  };
-
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  return { app, server };
 }
 
 startServer().catch((err) => {

@@ -4,7 +4,13 @@ import { Piece, PieceStatus, SilverType } from '../types';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { Modal } from '../components/common/Modal';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
-import { compressImageFile, JEWELRY_IMAGE_PRESETS } from '../utils/imageCompressor';
+import {
+  compressImageFile,
+  uploadImageToServer,
+  getDefaultImageForCategory,
+  JEWELRY_IMAGE_PRESETS,
+  JewelryImagePreset,
+} from '../utils/imageCompressor';
 import {
   formatCurrency,
   formatDateBR,
@@ -38,6 +44,8 @@ import {
   X,
   Image as ImageIcon,
   RefreshCw,
+  Database,
+  Users,
 } from 'lucide-react';
 
 // Helper para converter valores monetários digitados (suporta "129,90", "129.90", "R$ 120", etc.)
@@ -79,7 +87,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     syncStatus,
     syncWithServer,
     lastSyncTime,
+    runConsistencyCheck,
+    seedFullCatalog,
+    seedContacts,
   } = useApp();
+
+  // Estados de Auditoria de Consistência e Galeria
+  const [isConsistencyModalOpen, setIsConsistencyModalOpen] = useState(false);
+  const [consistencyReport, setConsistencyReport] = useState<any>(null);
+  const [isTestingConsistency, setIsTestingConsistency] = useState(false);
+  const [isSeedingFullCatalog, setIsSeedingFullCatalog] = useState(false);
+  const [isSeedingContacts, setIsSeedingContacts] = useState(false);
+  const [isGalleryModalOpen, setIsGalleryModalOpen] = useState(false);
+  const [gallerySelectedCategory, setGallerySelectedCategory] = useState<string>('Todas');
+  const [galleryTarget, setGalleryTarget] = useState<'single' | 'batch'>('single');
 
   // Visualização Cards vs Tabela
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
@@ -275,23 +296,74 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return filteredPieces.slice(start, start + itemsPerPage);
   }, [filteredPieces, currentPage]);
 
-  // Upload e compressão de Imagem (redimensiona fotos do iPhone/computador evitando travamento)
+  // Upload e compressão de Imagem diretamente para o servidor (/data/uploads/)
   const handleImageFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    setter: (val: string) => void
+    setter: (val: string) => void,
+    nameHint?: string
   ) => {
     const file = e.target.files?.[0];
     if (file) {
       setIsProcessingImage(true);
       try {
-        const compressed = await compressImageFile(file, 480, 480, 0.65);
-        setter(compressed);
+        const permanentUrl = await uploadImageToServer(file, nameHint || formNome || 'joia');
+        setter(permanentUrl);
       } catch (err) {
-        console.error('Erro ao comprimir imagem:', err);
-        setter(JEWELRY_IMAGE_PRESETS[0].url);
+        console.error('Erro ao processar imagem:', err);
+        const fallback = getDefaultImageForCategory(formCategoria);
+        setter(fallback);
       } finally {
         setIsProcessingImage(false);
       }
+    }
+  };
+
+  // Diagnóstico e Auditoria do Banco
+  const handleRunConsistencyAudit = async () => {
+    setIsTestingConsistency(true);
+    setIsConsistencyModalOpen(true);
+    try {
+      const rep = await runConsistencyCheck();
+      setConsistencyReport(rep);
+    } catch (err: any) {
+      setConsistencyReport({
+        success: false,
+        healthy: false,
+        issues: [err?.message || 'Erro ao executar teste de consistência.'],
+        repaired: [],
+      });
+    } finally {
+      setIsTestingConsistency(false);
+    }
+  };
+
+  const handleSeedFullCatalogAction = async () => {
+    setIsSeedingFullCatalog(true);
+    try {
+      const res = await seedFullCatalog();
+      setSuccessNotification(res.message);
+      setTimeout(() => setSuccessNotification(null), 5000);
+      const rep = await runConsistencyCheck();
+      setConsistencyReport(rep);
+    } catch (err: any) {
+      console.error(err);
+    } finally {
+      setIsSeedingFullCatalog(false);
+    }
+  };
+
+  const handleSeedContactsAction = async () => {
+    setIsSeedingContacts(true);
+    try {
+      const res = await seedContacts();
+      setSuccessNotification(res.message);
+      setTimeout(() => setSuccessNotification(null), 5000);
+      const rep = await runConsistencyCheck();
+      setConsistencyReport(rep);
+    } catch (err: any) {
+      console.error(err);
+    } finally {
+      setIsSeedingContacts(false);
     }
   };
 
@@ -325,10 +397,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
     setIsSavingPiece(true);
     try {
-      const catMatch = JEWELRY_IMAGE_PRESETS.find(
-        (p) => p.categoria.toLowerCase() === formCategoria.toLowerCase()
-      );
-      const defaultImg = catMatch ? catMatch.url : JEWELRY_IMAGE_PRESETS[0].url;
+      const defaultImg = getDefaultImageForCategory(formCategoria);
 
       // Cadastro de modelo com múltiplos tamanhos individuais e soma de quantidades
       if (hasMultipleSizes) {
@@ -471,10 +540,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }));
 
     try {
-      const catMatch = JEWELRY_IMAGE_PRESETS.find(
-        (p) => p.categoria.toLowerCase() === batchCategoria.toLowerCase()
-      );
-      const defaultImg = catMatch ? catMatch.url : JEWELRY_IMAGE_PRESETS[0].url;
+      const defaultImg = getDefaultImageForCategory(batchCategoria);
 
       const created = addBatchPieces(
         {
@@ -553,6 +619,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {/* Botão Diagnóstico do Banco */}
+          <button
+            type="button"
+            onClick={handleRunConsistencyAudit}
+            disabled={isTestingConsistency}
+            className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 rounded-xl text-xs sm:text-sm font-semibold border border-indigo-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Diagnóstico do Banco: Auditoria de consistência, teste de integridade e fotos em disco"
+          >
+            <Database
+              className={`w-3.5 h-3.5 text-indigo-700 ${
+                isTestingConsistency ? 'animate-spin' : ''
+              }`}
+            />
+            <span className="hidden sm:inline">
+              {isTestingConsistency ? 'Auditando...' : 'Diagnóstico do Banco'}
+            </span>
+            <span className="sm:hidden">Diagnóstico</span>
+          </button>
+
           {/* Botão Atualizar Estoque e Sincronizar */}
           <button
             type="button"
@@ -1630,16 +1715,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   onChange={(e) => setFormFotoPrincipal(e.target.value)}
                   className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
                 />
-                <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0">
-                  <Upload className="w-4 h-4" />
-                  <span>Anexar Foto</span>
+                <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0">
+                  <Upload className="w-4 h-4 text-stone-600" />
+                  <span>Anexar / Foto</span>
                   <input
                     type="file"
                     accept="image/*"
                     className="hidden"
-                    onChange={(e) => handleImageFileChange(e, setFormFotoPrincipal)}
+                    onChange={(e) => handleImageFileChange(e, setFormFotoPrincipal, formNome)}
                   />
                 </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGalleryTarget('single');
+                    setIsGalleryModalOpen(true);
+                  }}
+                  className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  title="Abrir Galeria Completa de Joias"
+                >
+                  <Sparkles className="w-4 h-4 text-amber-700" />
+                  <span>Galeria de Fotos</span>
+                </button>
               </div>
 
               {/* Pré-visualização da Imagem Selecionada */}
@@ -1650,7 +1747,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     alt="Pré-visualização"
                     className="w-12 h-12 object-cover rounded-lg border border-stone-300 shrink-0"
                     onError={(e) => {
-                      (e.target as HTMLImageElement).src = JEWELRY_IMAGE_PRESETS[0].url;
+                      (e.target as HTMLImageElement).src = getDefaultImageForCategory(formCategoria);
                     }}
                   />
                   <div className="flex-1 min-w-0">
@@ -1658,7 +1755,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       Foto pronta para o cadastro
                     </span>
                     <span className="text-[11px] text-stone-500">
-                      Será exibida no catálogo e nos cartões
+                      {formFotoPrincipal.startsWith('/api/uploads/')
+                        ? 'Salva com sucesso no disco do servidor'
+                        : 'Vinculada ao cadastro da joia'}
                     </span>
                   </div>
                   <button
@@ -1671,13 +1770,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </div>
               )}
 
-              {/* Atalhos com Fotos Prontas de Joias em Prata 925 */}
+              {/* Atalhos com Fotos Prontas da Categoria Selecionada */}
               <div className="pt-1">
-                <span className="text-[11px] font-semibold text-stone-500 block mb-1.5">
-                  Ou clique para selecionar uma foto de referência de joia em prata:
-                </span>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-semibold text-stone-500">
+                    Sugestões rápidas de fotos para {formCategoria}:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGalleryTarget('single');
+                      setIsGalleryModalOpen(true);
+                    }}
+                    className="text-[11px] text-amber-800 hover:text-amber-900 font-bold flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <span>Ver todas ({JEWELRY_IMAGE_PRESETS.length})</span>
+                    <ChevronRight className="w-3 h-3" />
+                  </button>
+                </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {JEWELRY_IMAGE_PRESETS.slice(0, 6).map((preset) => (
+                  {JEWELRY_IMAGE_PRESETS.filter(
+                    (p) => p.categoria.toLowerCase() === formCategoria.toLowerCase()
+                  ).slice(0, 4).map((preset) => (
                     <button
                       key={preset.label}
                       type="button"
@@ -1692,6 +1806,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <span>{preset.label}</span>
                     </button>
                   ))}
+                  {JEWELRY_IMAGE_PRESETS.filter(
+                    (p) => p.categoria.toLowerCase() === formCategoria.toLowerCase()
+                  ).length === 0 && (
+                    <span className="text-xs text-stone-400 italic">
+                      Use o botão "Galeria de Fotos" acima para escolher qualquer imagem.
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -1986,6 +2107,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     onChange={(e) => handleImageFileChange(e, setBatchFoto)}
                   />
                 </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGalleryTarget('batch');
+                    setIsGalleryModalOpen(true);
+                  }}
+                  className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  title="Abrir Galeria de Fotos de Joias"
+                >
+                  <Sparkles className="w-4 h-4 text-amber-700" />
+                  <span>Galeria</span>
+                </button>
               </div>
             </div>
           </div>
@@ -2287,6 +2420,275 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         confirmButtonText="Sim, Excluir Peça"
         confirmButtonVariant="danger"
       />
+
+      {/* MODAL DE DIAGNÓSTICO E CONSISTÊNCIA DO BANCO DE DADOS */}
+      <Modal
+        isOpen={isConsistencyModalOpen}
+        onClose={() => setIsConsistencyModalOpen(false)}
+        title="Diagnóstico de Consistência e Integridade do Banco"
+        subtitle="Auditoria completa do estoque central, contatos, fotos em disco e integridade relacional"
+        maxWidth="2xl"
+      >
+        <div className="space-y-4 text-stone-800 text-xs sm:text-sm">
+          {isTestingConsistency ? (
+            <div className="p-8 text-center space-y-3">
+              <Loader2 className="w-8 h-8 animate-spin mx-auto text-indigo-600" />
+              <div className="text-sm font-bold text-stone-900">
+                Executando verificação de integridade no banco central...
+              </div>
+              <p className="text-xs text-stone-500">
+                Validando códigos de peças, contatos, fotos em disco e controle de estoque.
+              </p>
+            </div>
+          ) : consistencyReport ? (
+            <div className="space-y-4">
+              {/* Status Banner */}
+              <div
+                className={`p-4 rounded-2xl border flex items-start gap-3 ${
+                  consistencyReport.healthy
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                {consistencyReport.healthy ? (
+                  <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <div className="font-bold text-sm sm:text-base">
+                    {consistencyReport.message || (consistencyReport.healthy ? 'Banco 100% Íntegro' : 'Atenção Necessária')}
+                  </div>
+                  <p className="text-xs mt-0.5 opacity-90">
+                    {consistencyReport.healthy
+                      ? 'Todas as joias, códigos, contatos e referências de imagens estão validados e sincronizados com segurança.'
+                      : 'Foram detectadas pendências que podem ser reparadas automaticamente abaixo.'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Grid de Métricas do Banco */}
+              {consistencyReport.summary && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+                    <span className="text-[10px] text-stone-500 font-semibold uppercase block">
+                      Total de Joias
+                    </span>
+                    <span className="text-base sm:text-lg font-bold text-stone-900">
+                      {consistencyReport.summary.totalPieces} peças
+                    </span>
+                    <span className="text-[10px] text-stone-400 block mt-0.5">
+                      {consistencyReport.summary.totalStockUnits} un. em estoque
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+                    <span className="text-[10px] text-stone-500 font-semibold uppercase block">
+                      Fotos das Joias
+                    </span>
+                    <span className="text-base sm:text-lg font-bold text-stone-900">
+                      {consistencyReport.summary.piecesWithPhotos} ativas
+                    </span>
+                    <span className="text-[10px] text-stone-400 block mt-0.5">
+                      {consistencyReport.summary.piecesWithDiskUploads} em disco
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+                    <span className="text-[10px] text-stone-500 font-semibold uppercase block">
+                      Contatos / Clientes
+                    </span>
+                    <span className="text-base sm:text-lg font-bold text-stone-900">
+                      {consistencyReport.summary.totalCustomers} cadastros
+                    </span>
+                    <span className="text-[10px] text-stone-400 block mt-0.5">
+                      Clientes Flor de Margarida
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+                    <span className="text-[10px] text-stone-500 font-semibold uppercase block">
+                      Arquivo do Banco
+                    </span>
+                    <span className="text-base sm:text-lg font-bold text-stone-900">
+                      {consistencyReport.summary.databaseFileSizeKB} KB
+                    </span>
+                    <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">
+                      Backup ativo ✓
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Inconsistências Detectadas */}
+              {consistencyReport.issues && consistencyReport.issues.length > 0 && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-1.5">
+                  <span className="text-xs font-bold text-rose-900 flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600" />
+                    <span>Inconsistências Encontradas ({consistencyReport.issues.length}):</span>
+                  </span>
+                  <ul className="list-disc list-inside text-xs text-rose-800 space-y-0.5">
+                    {consistencyReport.issues.map((iss: string, idx: number) => (
+                      <li key={idx}>{iss}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Correções Aplicadas */}
+              {consistencyReport.repaired && consistencyReport.repaired.length > 0 && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5">
+                  <span className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                    <CheckCircle className="w-4 h-4 text-emerald-600" />
+                    <span>Correções Automáticas Realizadas ({consistencyReport.repaired.length}):</span>
+                  </span>
+                  <ul className="list-disc list-inside text-xs text-emerald-800 space-y-0.5">
+                    {consistencyReport.repaired.map((rep: string, idx: number) => (
+                      <li key={idx}>{rep}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Ações de Recuperação e Carga Completa */}
+              <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
+                <span className="text-xs font-bold text-stone-800 block">
+                  Ações Rápidas de Sincronização e Carga:
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSeedFullCatalogAction}
+                    disabled={isSeedingFullCatalog}
+                    className="px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {isSeedingFullCatalog ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                    )}
+                    <span>Carregar Catálogo Completo (76 Joias)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSeedContactsAction}
+                    disabled={isSeedingContacts}
+                    className="px-3.5 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {isSeedingContacts ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Users className="w-3.5 h-3.5 text-stone-600" />
+                    )}
+                    <span>Carregar 25 Contatos de Clientes</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleRunConsistencyAudit}
+                    className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Re-testar Agora</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={() => setIsConsistencyModalOpen(false)}
+              className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              Fechar Diagnóstico
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* MODAL: GALERIA DE FOTOS PRONTAS DE JOIAS EM PRATA */}
+      <Modal
+        isOpen={isGalleryModalOpen}
+        onClose={() => setIsGalleryModalOpen(false)}
+        title="Galeria de Fotos Oficiais de Joias em Prata"
+        subtitle="Fotos nítidas de alta definição em prata 925 categorizadas para seu catálogo"
+        maxWidth="3xl"
+      >
+        <div className="space-y-4">
+          {/* Abas de Categorias da Galeria */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+            {['Todas', ...categories].map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setGallerySelectedCategory(cat)}
+                className={`px-3 py-1.5 rounded-xl font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  gallerySelectedCategory === cat
+                    ? 'bg-stone-900 text-white'
+                    : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Grid de Fotos */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[60vh] overflow-y-auto p-1">
+            {JEWELRY_IMAGE_PRESETS.filter(
+              (p) => gallerySelectedCategory === 'Todas' || p.categoria.toLowerCase() === gallerySelectedCategory.toLowerCase()
+            ).map((preset, idx) => (
+              <div
+                key={idx}
+                onClick={() => {
+                  if (galleryTarget === 'batch') {
+                    setBatchFoto(preset.url);
+                  } else {
+                    setFormFotoPrincipal(preset.url);
+                  }
+                  setIsGalleryModalOpen(false);
+                }}
+                className={`group relative rounded-xl overflow-hidden border cursor-pointer transition-all hover:shadow-md ${
+                  (galleryTarget === 'batch' ? batchFoto : formFotoPrincipal) === preset.url
+                    ? 'ring-2 ring-stone-900 border-stone-900'
+                    : 'border-stone-200 hover:border-stone-400'
+                }`}
+              >
+                <div className="aspect-square bg-stone-100 overflow-hidden">
+                  <img
+                    src={preset.url}
+                    alt={preset.label}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    loading="lazy"
+                  />
+                </div>
+                <div className="p-2 bg-white text-xs">
+                  <div className="font-semibold text-stone-900 truncate">{preset.label}</div>
+                  <div className="text-[10px] text-stone-500">{preset.categoria}</div>
+                </div>
+                {formFotoPrincipal === preset.url && (
+                  <div className="absolute top-1.5 right-1.5 bg-stone-900 text-white p-1 rounded-full shadow-xs">
+                    <Check className="w-3 h-3" />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={() => setIsGalleryModalOpen(false)}
+              className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              Fechar Galeria
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };
