@@ -46,6 +46,7 @@ import {
   RefreshCw,
   Database,
   Users,
+  Camera,
 } from 'lucide-react';
 
 // Helper para converter valores monetários digitados (suporta "129,90", "129.90", "R$ 120", etc.)
@@ -88,19 +89,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     syncWithServer,
     lastSyncTime,
     runConsistencyCheck,
-    seedFullCatalog,
-    seedContacts,
   } = useApp();
 
   // Estados de Auditoria de Consistência e Galeria
   const [isConsistencyModalOpen, setIsConsistencyModalOpen] = useState(false);
   const [consistencyReport, setConsistencyReport] = useState<any>(null);
   const [isTestingConsistency, setIsTestingConsistency] = useState(false);
-  const [isSeedingFullCatalog, setIsSeedingFullCatalog] = useState(false);
-  const [isSeedingContacts, setIsSeedingContacts] = useState(false);
+  const [isSyncingDirect, setIsSyncingDirect] = useState(false);
   const [isGalleryModalOpen, setIsGalleryModalOpen] = useState(false);
   const [gallerySelectedCategory, setGallerySelectedCategory] = useState<string>('Todas');
-  const [galleryTarget, setGalleryTarget] = useState<'single' | 'batch'>('single');
+  const [galleryTarget, setGalleryTarget] = useState<'single' | 'batch' | 'edit' | 'quick'>('single');
+  const [quickPhotoPiece, setQuickPhotoPiece] = useState<Piece | null>(null);
+  const [quickPhotoInputUrl, setQuickPhotoInputUrl] = useState<string>('');
 
   // Visualização Cards vs Tabela
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
@@ -310,11 +310,52 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         setter(permanentUrl);
       } catch (err) {
         console.error('Erro ao processar imagem:', err);
-        const fallback = getDefaultImageForCategory(formCategoria);
-        setter(fallback);
+        try {
+          const fallbackData = await compressImageFile(file);
+          setter(fallbackData);
+        } catch {
+          alert('Não foi possível processar a foto. Tente outro formato ou arquivo.');
+        }
       } finally {
         setIsProcessingImage(false);
+        e.target.value = '';
       }
+    }
+  };
+
+  // Atualizar a foto de uma peça individual instantaneamente
+  const handleDirectUpdatePiecePhoto = async (pieceId: string, photoSource: File | string) => {
+    setIsProcessingImage(true);
+    try {
+      let finalUrl = '';
+      if (typeof photoSource === 'string') {
+        if (photoSource.startsWith('data:image/')) {
+          finalUrl = await uploadImageToServer(photoSource, 'joia_' + pieceId);
+        } else {
+          finalUrl = photoSource.trim();
+        }
+      } else {
+        finalUrl = await uploadImageToServer(photoSource, 'joia_' + pieceId);
+      }
+
+      if (!finalUrl) {
+        throw new Error('Nenhuma imagem válida fornecida.');
+      }
+
+      updatePiece(pieceId, { fotoPrincipal: finalUrl });
+
+      if (editingPiece && editingPiece.id === pieceId) {
+        setEditingPiece((prev) => (prev ? { ...prev, fotoPrincipal: finalUrl } : null));
+      }
+
+      setSuccessNotification('✨ Foto da joia atualizada e salva com sucesso!');
+      setTimeout(() => setSuccessNotification(null), 4000);
+      setQuickPhotoPiece(null);
+    } catch (err: any) {
+      console.error('Erro ao atualizar foto da joia:', err);
+      alert('Erro ao salvar a foto: ' + (err?.message || 'Tente novamente'));
+    } finally {
+      setIsProcessingImage(false);
     }
   };
 
@@ -337,10 +378,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
   };
 
-  const handleSeedFullCatalogAction = async () => {
-    setIsSeedingFullCatalog(true);
+  const handleSyncDirectAction = async () => {
+    setIsSyncingDirect(true);
     try {
-      const res = await seedFullCatalog();
+      const res = await syncWithServer(true, true);
       setSuccessNotification(res.message);
       setTimeout(() => setSuccessNotification(null), 5000);
       const rep = await runConsistencyCheck();
@@ -348,22 +389,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     } catch (err: any) {
       console.error(err);
     } finally {
-      setIsSeedingFullCatalog(false);
-    }
-  };
-
-  const handleSeedContactsAction = async () => {
-    setIsSeedingContacts(true);
-    try {
-      const res = await seedContacts();
-      setSuccessNotification(res.message);
-      setTimeout(() => setSuccessNotification(null), 5000);
-      const rep = await runConsistencyCheck();
-      setConsistencyReport(rep);
-    } catch (err: any) {
-      console.error(err);
-    } finally {
-      setIsSeedingContacts(false);
+      setIsSyncingDirect(false);
     }
   };
 
@@ -595,6 +621,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       status: editingPiece.status,
       descricao: editingPiece.descricao,
       observacoes: editingPiece.observacoes,
+      fotoPrincipal: editingPiece.fotoPrincipal,
     });
 
     setSuccessNotification(`✨ Alterações salvas na peça ${editingPiece.codigoInterno}!`);
@@ -865,13 +892,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               key={piece.id}
               className="bg-white rounded-2xl border border-stone-200/90 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col group"
             >
-              {/* Foto Principal com Badge de Código e Status */}
-              <div className="relative aspect-4/3 bg-stone-100 overflow-hidden">
+              {/* Foto Principal com Badge de Código, Status e Botão Trocar Foto */}
+              <div className="relative aspect-4/3 bg-stone-100 overflow-hidden group/img">
                 <img
                   src={piece.fotoPrincipal}
                   alt={piece.nome}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   loading="lazy"
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src = getDefaultImageForCategory(piece.categoria);
+                  }}
                 />
                 <div className="absolute top-2.5 left-2.5">
                   <span className="text-xs font-mono font-bold bg-stone-900/90 backdrop-blur-xs text-white px-2 py-0.5 rounded-lg shadow-xs">
@@ -881,6 +911,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <div className="absolute top-2.5 right-2.5">
                   <StatusBadge status={piece.status} size="sm" />
                 </div>
+
+                {/* Botão Trocar Foto Rápido sobre a Imagem */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setQuickPhotoPiece(piece);
+                    setQuickPhotoInputUrl(piece.fotoPrincipal);
+                  }}
+                  className="absolute bottom-2.5 right-2.5 bg-stone-900/85 hover:bg-stone-900 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1.5 shadow-md backdrop-blur-xs transition-all active:scale-95 cursor-pointer opacity-90 group-hover/img:opacity-100"
+                  title="Trocar a foto desta joia (Câmera, Arquivo ou Galeria)"
+                >
+                  <Camera className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Trocar Foto</span>
+                </button>
               </div>
 
               {/* Informações da Joia */}
@@ -943,6 +988,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     title="Ver Histórico Individual da Peça"
                   >
                     <History className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickPhotoPiece(piece);
+                      setQuickPhotoInputUrl(piece.fotoPrincipal);
+                    }}
+                    className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+                    title="Trocar Foto da Joia"
+                  >
+                    <Camera className="w-4 h-4 text-amber-700" />
                   </button>
 
                   <button
@@ -1014,11 +1071,26 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <tr key={piece.id} className="hover:bg-stone-50/70 transition-colors">
                     <td className="p-3.5">
                       <div className="flex items-center gap-3">
-                        <img
-                          src={piece.fotoPrincipal}
-                          alt={piece.nome}
-                          className="w-10 h-10 object-cover rounded-lg border border-stone-200 shrink-0"
-                        />
+                        <div
+                          className="relative group/thumb cursor-pointer shrink-0"
+                          onClick={() => {
+                            setQuickPhotoPiece(piece);
+                            setQuickPhotoInputUrl(piece.fotoPrincipal);
+                          }}
+                          title="Clique para trocar a foto desta joia"
+                        >
+                          <img
+                            src={piece.fotoPrincipal}
+                            alt={piece.nome}
+                            className="w-11 h-11 object-cover rounded-lg border border-stone-200 transition-opacity group-hover/thumb:opacity-75"
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = getDefaultImageForCategory(piece.categoria);
+                            }}
+                          />
+                          <div className="absolute inset-0 bg-black/40 rounded-lg opacity-0 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                            <Camera className="w-4 h-4 text-white" />
+                          </div>
+                        </div>
                         <div>
                           <span className="font-mono font-bold text-xs text-stone-900 bg-stone-100 px-1.5 py-0.5 rounded">
                             {piece.codigoInterno}
@@ -1050,6 +1122,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <td className="p-3.5 text-stone-500">{piece.dataEntrada}</td>
                     <td className="p-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickPhotoPiece(piece);
+                            setQuickPhotoInputUrl(piece.fotoPrincipal);
+                          }}
+                          className="p-1.5 text-stone-400 hover:text-stone-900 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
+                          title="Trocar Foto da Joia"
+                        >
+                          <Camera className="w-4 h-4 text-amber-700" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => setViewHistoryPiece(piece)}
@@ -2329,31 +2412,106 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 />
               </div>
 
-              {/* Foto da Peça na Edição */}
-              <div className="sm:col-span-2 space-y-2">
-                <label className="block text-xs font-semibold text-stone-700">Foto da Peça</label>
-                <div className="flex gap-2 items-center">
-                  <input
-                    type="text"
-                    value={editingPiece.fotoPrincipal}
-                    onChange={(e) => setEditingPiece({ ...editingPiece, fotoPrincipal: e.target.value })}
-                    placeholder="URL da foto"
-                    className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
-                  />
-                  <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0">
-                    <Upload className="w-4 h-4" />
-                    <span>Trocar Foto</span>
+              {/* Foto da Peça na Edição com Pré-visualização, Câmera, Upload e Galeria */}
+              <div className="sm:col-span-2 space-y-2.5 p-3.5 bg-stone-50 rounded-2xl border border-stone-200">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-stone-800">
+                    Foto da Peça
+                  </label>
+                  {isProcessingImage && (
+                    <span className="text-xs text-amber-700 flex items-center gap-1 font-semibold animate-pulse">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Salvando foto...
+                    </span>
+                  )}
+                </div>
+
+                {/* Pré-visualização com miniatura da foto */}
+                <div className="flex items-center gap-3">
+                  <div className="w-16 h-16 rounded-xl overflow-hidden bg-stone-200 border border-stone-300 shrink-0 shadow-2xs">
+                    <img
+                      src={editingPiece.fotoPrincipal}
+                      alt={editingPiece.nome}
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = getDefaultImageForCategory(editingPiece.categoria);
+                      }}
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="text-xs font-semibold text-stone-800 truncate">
+                      {editingPiece.fotoPrincipal?.startsWith('/api/uploads/')
+                        ? '✓ Foto salva no disco do servidor'
+                        : 'Foto atual da joia'}
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      Tire uma foto nova com a câmera do celular ou escolha um arquivo.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Ações para alterar a foto */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {/* Tirar Foto Agora (Câmera) */}
+                  <label className="px-3 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl cursor-pointer text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs">
+                    <Camera className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Tirar Foto (Câmera)</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) =>
+                        handleImageFileChange(
+                          e,
+                          (url) => setEditingPiece({ ...editingPiece, fotoPrincipal: url }),
+                          editingPiece.nome || editingPiece.codigoInterno
+                        )
+                      }
+                    />
+                  </label>
+
+                  {/* Escolher Arquivo do Dispositivo */}
+                  <label className="px-3 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 rounded-xl cursor-pointer text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs">
+                    <Upload className="w-3.5 h-3.5 text-stone-600" />
+                    <span>Escolher Arquivo</span>
                     <input
                       type="file"
                       accept="image/*"
                       className="hidden"
                       onChange={(e) =>
-                        handleImageFileChange(e, (url) =>
-                          setEditingPiece({ ...editingPiece, fotoPrincipal: url })
+                        handleImageFileChange(
+                          e,
+                          (url) => setEditingPiece({ ...editingPiece, fotoPrincipal: url }),
+                          editingPiece.nome || editingPiece.codigoInterno
                         )
                       }
                     />
                   </label>
+
+                  {/* Escolher da Galeria */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGalleryTarget('edit');
+                      setIsGalleryModalOpen(true);
+                    }}
+                    className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl cursor-pointer text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Galeria em Prata</span>
+                  </button>
+                </div>
+
+                {/* Input de URL manual */}
+                <div className="pt-1">
+                  <input
+                    type="text"
+                    value={editingPiece.fotoPrincipal}
+                    onChange={(e) => setEditingPiece({ ...editingPiece, fotoPrincipal: e.target.value })}
+                    placeholder="Ou cole a URL direta da imagem aqui"
+                    className="w-full text-xs p-2.5 rounded-xl border border-stone-300 text-stone-900 bg-white"
+                  />
                 </div>
               </div>
             </div>
@@ -2393,6 +2551,200 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* MODAL DEDICADO: TROCAR FOTO DA JOIA (CÂMERA, ARQUIVO OU GALERIA) */}
+      <Modal
+        isOpen={!!quickPhotoPiece}
+        onClose={() => {
+          if (!isProcessingImage) {
+            setQuickPhotoPiece(null);
+          }
+        }}
+        title={`Alterar Foto da Joia • ${quickPhotoPiece?.codigoInterno}`}
+        subtitle={`${quickPhotoPiece?.nome} (${quickPhotoPiece?.categoria} - ${quickPhotoPiece?.tipoPrata})`}
+        maxWidth="lg"
+      >
+        {quickPhotoPiece && (
+          <div className="space-y-4 text-stone-800 text-xs sm:text-sm">
+            {/* Foto Atual com Status */}
+            <div className="flex flex-col sm:flex-row items-center gap-4 p-4 bg-stone-50 rounded-2xl border border-stone-200">
+              <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl overflow-hidden bg-stone-200 border-2 border-stone-300 shrink-0 shadow-xs relative">
+                <img
+                  src={quickPhotoInputUrl || quickPhotoPiece.fotoPrincipal}
+                  alt={quickPhotoPiece.nome}
+                  className="w-full h-full object-cover"
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src = getDefaultImageForCategory(quickPhotoPiece.categoria);
+                  }}
+                />
+                {isProcessingImage && (
+                  <div className="absolute inset-0 bg-black/60 backdrop-blur-xs flex flex-col items-center justify-center text-white p-2 text-center">
+                    <Loader2 className="w-6 h-6 animate-spin text-amber-300 mb-1" />
+                    <span className="text-[10px] font-bold">Salvando no disco...</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 text-center sm:text-left space-y-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 block">
+                  Foto da Peça {quickPhotoPiece.codigoInterno}
+                </span>
+                <h4 className="font-bold text-stone-900 text-sm sm:text-base leading-snug">
+                  {quickPhotoPiece.nome}
+                </h4>
+                <p className="text-xs text-stone-500">
+                  {quickPhotoPiece.fotoPrincipal.startsWith('/api/uploads/')
+                    ? '✓ Foto salva permanentemente no disco do servidor (/data/uploads/).'
+                    : 'Foto vinculada. Você pode substituí-la tirando uma nova foto agora mesmo!'}
+                </p>
+                <div className="pt-1 flex items-center justify-center sm:justify-start gap-1.5 flex-wrap">
+                  <span className="px-2 py-0.5 bg-stone-200 text-stone-700 rounded-md text-[11px] font-semibold">
+                    {quickPhotoPiece.categoria}
+                  </span>
+                  {quickPhotoPiece.tamanho && (
+                    <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-md text-[11px] font-semibold">
+                      {quickPhotoPiece.tamanho}
+                    </span>
+                  )}
+                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md text-[11px] font-semibold">
+                    {formatCurrency(quickPhotoPiece.precoVenda)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Opções de Carga */}
+            <div className="space-y-2.5">
+              <span className="text-xs font-bold text-stone-700 block">
+                Escolha como deseja alterar a imagem desta joia:
+              </span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* 1. Tirar Foto com a Câmera */}
+                <label className="p-3.5 bg-stone-900 hover:bg-stone-800 active:scale-98 text-white rounded-xl cursor-pointer flex items-center gap-3 transition-all shadow-xs group">
+                  <div className="w-9 h-9 rounded-lg bg-stone-800 group-hover:bg-stone-700 flex items-center justify-center text-amber-300 shrink-0">
+                    <Camera className="w-5 h-5" />
+                  </div>
+                  <div className="text-left flex-1 min-w-0">
+                    <div className="text-xs font-bold">Tirar Foto Agora</div>
+                    <div className="text-[10px] text-stone-300 truncate">Abre a câmera do celular/dispositivo</div>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        handleDirectUpdatePiecePhoto(quickPhotoPiece.id, file);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                {/* 2. Carregar Arquivo do Aparelho */}
+                <label className="p-3.5 bg-white hover:bg-stone-100 active:scale-98 text-stone-800 border border-stone-300 rounded-xl cursor-pointer flex items-center gap-3 transition-all shadow-2xs group">
+                  <div className="w-9 h-9 rounded-lg bg-stone-100 group-hover:bg-stone-200 flex items-center justify-center text-stone-700 shrink-0">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div className="text-left flex-1 min-w-0">
+                    <div className="text-xs font-bold">Carregar Arquivo</div>
+                    <div className="text-[10px] text-stone-500 truncate">Escolher da galeria de fotos</div>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        handleDirectUpdatePiecePhoto(quickPhotoPiece.id, file);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                {/* 3. Escolher da Galeria de Joias */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGalleryTarget('quick');
+                    setIsGalleryModalOpen(true);
+                  }}
+                  className="p-3.5 bg-amber-50/70 hover:bg-amber-100 active:scale-98 text-amber-950 border border-amber-200/90 rounded-xl cursor-pointer flex items-center gap-3 transition-all group"
+                >
+                  <div className="w-9 h-9 rounded-lg bg-amber-100 group-hover:bg-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div className="text-left flex-1 min-w-0">
+                    <div className="text-xs font-bold">Galeria em Prata 925</div>
+                    <div className="text-[10px] text-amber-800 truncate">Fotos oficiais de alta definição</div>
+                  </div>
+                </button>
+
+                {/* 4. Sugestão Rápida da Mesma Categoria */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const preset = getDefaultImageForCategory(quickPhotoPiece.categoria);
+                    handleDirectUpdatePiecePhoto(quickPhotoPiece.id, preset);
+                  }}
+                  className="p-3.5 bg-stone-50 hover:bg-stone-100 active:scale-98 text-stone-700 border border-stone-200 rounded-xl cursor-pointer flex items-center gap-3 transition-all"
+                >
+                  <div className="w-9 h-9 rounded-lg bg-white border border-stone-200 flex items-center justify-center text-stone-600 shrink-0">
+                    <ImageIcon className="w-5 h-5" />
+                  </div>
+                  <div className="text-left flex-1 min-w-0">
+                    <div className="text-xs font-bold">Padrão da Categoria</div>
+                    <div className="text-[10px] text-stone-500 truncate">Foto padrão de {quickPhotoPiece.categoria}</div>
+                  </div>
+                </button>
+              </div>
+
+              {/* Inserir Link Direto da Imagem */}
+              <div className="pt-2 space-y-1.5 border-t border-stone-200">
+                <label className="text-[11px] font-semibold text-stone-600 block">
+                  Ou digite / cole o link (URL) da imagem:
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={quickPhotoInputUrl}
+                    onChange={(e) => setQuickPhotoInputUrl(e.target.value)}
+                    placeholder="https://... ou cole o link aqui"
+                    className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900 bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={!quickPhotoInputUrl.trim() || isProcessingImage}
+                    onClick={() => {
+                      if (quickPhotoInputUrl.trim()) {
+                        handleDirectUpdatePiecePhoto(quickPhotoPiece.id, quickPhotoInputUrl.trim());
+                      }
+                    }}
+                    className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold transition-all disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    Salvar URL
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-stone-100">
+              <button
+                type="button"
+                onClick={() => setQuickPhotoPiece(null)}
+                className="px-4 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
 
@@ -2550,47 +2902,34 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </div>
               )}
 
-              {/* Ações de Recuperação e Carga Completa */}
+              {/* Ações de Sincronização e Verificação */}
               <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 space-y-3">
                 <span className="text-xs font-bold text-stone-800 block">
-                  Ações Rápidas de Sincronização e Carga:
+                  Ações de Sincronização e Integridade:
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleSeedFullCatalogAction}
-                    disabled={isSeedingFullCatalog}
+                    onClick={handleSyncDirectAction}
+                    disabled={isSyncingDirect}
                     className="px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
                   >
-                    {isSeedingFullCatalog ? (
+                    {isSyncingDirect ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      <RefreshCw className="w-3.5 h-3.5 text-amber-300" />
                     )}
-                    <span>Carregar Catálogo Completo (76 Joias)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSeedContactsAction}
-                    disabled={isSeedingContacts}
-                    className="px-3.5 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isSeedingContacts ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Users className="w-3.5 h-3.5 text-stone-600" />
-                    )}
-                    <span>Carregar 25 Contatos de Clientes</span>
+                    <span>Sincronizar Estoque Central</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleRunConsistencyAudit}
-                    className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    disabled={isTestingConsistency}
+                    className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Re-testar Agora</span>
+                    <CheckCircle className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Re-testar Integridade</span>
                   </button>
                 </div>
               </div>
@@ -2646,13 +2985,27 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 onClick={() => {
                   if (galleryTarget === 'batch') {
                     setBatchFoto(preset.url);
+                  } else if (galleryTarget === 'edit') {
+                    if (editingPiece) {
+                      setEditingPiece({ ...editingPiece, fotoPrincipal: preset.url });
+                    }
+                  } else if (galleryTarget === 'quick') {
+                    if (quickPhotoPiece) {
+                      handleDirectUpdatePiecePhoto(quickPhotoPiece.id, preset.url);
+                    }
                   } else {
                     setFormFotoPrincipal(preset.url);
                   }
                   setIsGalleryModalOpen(false);
                 }}
                 className={`group relative rounded-xl overflow-hidden border cursor-pointer transition-all hover:shadow-md ${
-                  (galleryTarget === 'batch' ? batchFoto : formFotoPrincipal) === preset.url
+                  (galleryTarget === 'batch'
+                    ? batchFoto
+                    : galleryTarget === 'edit'
+                    ? editingPiece?.fotoPrincipal
+                    : galleryTarget === 'quick'
+                    ? quickPhotoPiece?.fotoPrincipal
+                    : formFotoPrincipal) === preset.url
                     ? 'ring-2 ring-stone-900 border-stone-900'
                     : 'border-stone-200 hover:border-stone-400'
                 }`}

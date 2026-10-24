@@ -3,13 +3,10 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { SEED_PIECES } from './src/data/seedCatalog';
-import { INITIAL_CUSTOMERS } from './src/data/initialData';
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
 // Pasta de armazenamento persistente para o banco de dados e uploads
@@ -17,6 +14,43 @@ const DATA_DIR = path.resolve(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'database.json');
 const BACKUP_FILE = path.join(DATA_DIR, 'database.backup.json');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+
+function loadSeedPieces(): any[] {
+  try {
+    const seedFile = path.join(DATA_DIR, 'seedCatalog.json');
+    if (fs.existsSync(seedFile)) {
+      return JSON.parse(fs.readFileSync(seedFile, 'utf-8'));
+    }
+    if (fs.existsSync(DB_FILE)) {
+      const db = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
+      if (Array.isArray(db.pieces) && db.pieces.length > 0) return db.pieces;
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar seedCatalog.json:', err);
+  }
+  return [];
+}
+
+function loadInitialCustomers(): any[] {
+  try {
+    const custFile = path.join(DATA_DIR, 'initialCustomers.json');
+    if (fs.existsSync(custFile)) {
+      return JSON.parse(fs.readFileSync(custFile, 'utf-8'));
+    }
+    if (fs.existsSync(DB_FILE)) {
+      const db = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
+      if (Array.isArray(db.customers) && db.customers.length > 0) return db.customers;
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar initialCustomers.json:', err);
+  }
+  return [];
+}
+
+const SEED_PIECES = loadSeedPieces();
+const INITIAL_CUSTOMERS = loadInitialCustomers();
+
+
 
 // Usuários iniciais com permissões administrativas completas
 const INITIAL_USERS = [
@@ -111,21 +145,21 @@ function initDatabase() {
       version: 2,
       lastModified: new Date().toISOString(),
       lastModifiedBy: 'Sistema Flor de Margarida',
-      pieces: SEED_PIECES,
+      pieces: [],
       categories: INITIAL_CATEGORIES,
-      customers: INITIAL_CUSTOMERS,
+      customers: [],
       sales: [],
       reservations: [],
       users: INITIAL_USERS,
       deletedPieceIds: [],
       auditLogs: [
         {
-          id: 'log_seed_001',
-          dataHora: '20/10/2026 10:00:00',
+          id: 'log_clean_001',
+          dataHora: '21/10/2026 18:00:00',
           usuario: 'Sistema Flor de Margarida',
-          acao: 'Sincronização em Nuvem',
-          registroAfetado: 'Estoque Central',
-          observacao: 'Banco de dados centralizado inicializado com 76 joias legítimas e 25 contatos.',
+          acao: 'Limpeza de Dados',
+          registroAfetado: 'Estoque & Clientes',
+          observacao: 'Base limpa e pronta para cadastro manual de joias e clientes.',
         },
       ],
       storeSettings: INITIAL_STORE_SETTINGS,
@@ -138,19 +172,22 @@ function initDatabase() {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
 
-    // Se o banco existente tiver poucas peças (ex: as 8 antigas) ou estiver vazio,
-    // atualiza com o catálogo completo de 76 joias preservando quaisquer peças novas
-    const hasDeletions = Array.isArray(parsed.deletedPieceIds) && parsed.deletedPieceIds.length > 0;
-    if ((!parsed.pieces || parsed.pieces.length < 10) && !hasDeletions) {
-      parsed.pieces = SEED_PIECES;
-      parsed.lastModified = new Date().toISOString();
-      fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
+    // Remove qualquer peça fake legada (seed_fmp_... ou fmp_cat_...)
+    if (Array.isArray(parsed.pieces)) {
+      parsed.pieces = parsed.pieces.filter(
+        (p: any) => p && p.id && !p.id.startsWith('seed_fmp_') && !p.id.startsWith('fmp_cat_')
+      );
+    } else {
+      parsed.pieces = [];
     }
 
-    // Se o banco estiver sem contatos, popula os 25 contatos
-    if (!parsed.customers || parsed.customers.length === 0) {
-      parsed.customers = INITIAL_CUSTOMERS;
-      fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
+    // Remove qualquer cliente fake legado (cli_001 a cli_025)
+    if (Array.isArray(parsed.customers)) {
+      parsed.customers = parsed.customers.filter(
+        (c: any) => c && c.id && (!c.id.startsWith('cli_') || c.id.length > 8)
+      );
+    } else {
+      parsed.customers = [];
     }
 
     // Garante array de peças excluídas
@@ -174,9 +211,9 @@ function initDatabase() {
       lastModified: new Date().toISOString(),
       lastModifiedBy: 'Sistema Flor de Margarida (Recuperação)',
       deletedPieceIds: [],
-      pieces: SEED_PIECES,
+      pieces: [],
       categories: INITIAL_CATEGORIES,
-      customers: INITIAL_CUSTOMERS,
+      customers: [],
       sales: [],
       reservations: [],
       users: INITIAL_USERS,
@@ -475,10 +512,19 @@ async function startServer() {
         hasChanges = true;
       }
 
+      // Filtra e descarta qualquer peça fake legada
+      currentPieces = currentPieces.filter(
+        (sp: any) => sp && sp.id && !sp.id.startsWith('seed_fmp_') && !sp.id.startsWith('fmp_cat_')
+      );
+
       // Mescla peças locais do cliente que não existiam no servidor e NÃO foram excluídas
       if (Array.isArray(clientPieces) && clientPieces.length > 0) {
         for (const cp of clientPieces) {
-          if (!cp) continue;
+          if (!cp || !cp.id) continue;
+          // Ignora qualquer resíduo de peça fake do catálogo de exemplo
+          if (cp.id.startsWith('seed_fmp_') || cp.id.startsWith('fmp_cat_')) {
+            continue;
+          }
           if (deletedSet.has(cp.id) || (cp.codigoInterno && deletedSet.has(cp.codigoInterno))) {
             continue;
           }
@@ -512,13 +558,18 @@ async function startServer() {
       // Processa imagens de peças
       currentPieces = processPieceImages(currentPieces);
 
-      // Mescla clientes
-      const currentCustomers = [...(database.customers || [])];
+      // Mescla clientes (excluindo contatos fake cli_001..cli_025)
+      let currentCustomers = (database.customers || []).filter(
+        (c: any) => c && c.id && (!c.id.startsWith('cli_') || c.id.length > 8)
+      );
       if (Array.isArray(clientCustomers) && clientCustomers.length > 0) {
         for (const cc of clientCustomers) {
-          if (!cc) continue;
+          if (!cc || !cc.id) continue;
+          if (cc.id.startsWith('cli_') && cc.id.length <= 8) {
+            continue;
+          }
           const exists = currentCustomers.some(
-            (sc) => sc.id === cc.id || (sc.telefone && sc.telefone === cc.telefone)
+            (sc: any) => sc.id === cc.id || (sc.telefone && sc.telefone === cc.telefone)
           );
           if (!exists) {
             currentCustomers.push(cc);
@@ -533,7 +584,7 @@ async function startServer() {
         for (const cs of clientSales) {
           if (!cs) continue;
           const exists = currentSales.some(
-            (ss) => ss.id === cs.id || (ss.numeroVenda && ss.numeroVenda === cs.numeroVenda)
+            (ss: any) => ss.id === cs.id || (ss.numeroVenda && ss.numeroVenda === cs.numeroVenda)
           );
           if (!exists) {
             currentSales.push(cs);
@@ -555,7 +606,7 @@ async function startServer() {
       if (Array.isArray(clientAuditLogs) && clientAuditLogs.length > 0) {
         for (const log of clientAuditLogs) {
           if (!log) continue;
-          if (!currentLogs.some((l) => l.id === log.id)) {
+          if (!currentLogs.some((l: any) => l.id === log.id)) {
             currentLogs.unshift(log);
             hasChanges = true;
           }
@@ -806,7 +857,7 @@ async function startServer() {
     try {
       database = {
         ...database,
-        pieces: SEED_PIECES,
+        pieces: [],
         lastModified: new Date().toISOString(),
         lastModifiedBy: req.body.modifiedBy || 'Administrador',
         version: (database.version || 2) + 1,
@@ -814,7 +865,7 @@ async function startServer() {
       saveDatabase(database);
       res.json({
         success: true,
-        message: 'Catálogo de joias restaurado com 76 peças para todos os administradores.',
+        message: 'Catálogo de joias limpo com sucesso.',
         database,
       });
     } catch (err: any) {
@@ -870,7 +921,10 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res, next) => {
+      if (req.originalUrl.startsWith('/api')) {
+        return next();
+      }
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
   }

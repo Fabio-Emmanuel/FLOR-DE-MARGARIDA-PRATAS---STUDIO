@@ -199,10 +199,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : INITIAL_USERS;
   });
 
-  // Peças
+  // Peças (apenas as cadastradas manualmente)
   const [pieces, setPieces] = useState<Piece[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.PIECES);
-    return saved ? JSON.parse(saved) : INITIAL_PIECES;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.PIECES);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (p: any) => p && p.id && !p.id.startsWith('seed_fmp_') && !p.id.startsWith('fmp_cat_')
+          );
+        }
+      }
+    } catch {}
+    return INITIAL_PIECES;
   });
 
   // Categorias
@@ -211,10 +221,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : INITIAL_CATEGORIES;
   });
 
-  // Clientes
+  // Clientes (apenas contatos reais cadastrados manualmente)
   const [customers, setCustomers] = useState<Customer[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.CUSTOMERS);
-    return saved ? JSON.parse(saved) : INITIAL_CUSTOMERS;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CUSTOMERS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (c: any) => c && c.id && (!c.id.startsWith('cli_') || c.id.length > 8)
+          );
+        }
+      }
+    } catch {}
+    return INITIAL_CUSTOMERS;
   });
 
   // Vendas
@@ -369,7 +389,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // O estado em memória piecesRef.current é a fonte autoritativa primária para evitar perdas
         // caso o localStorage do navegador tenha atingido cota de armazenamento!
         let localPieces = piecesRef.current.filter(
-          (p) => !localDeletedSet.has(p.id) && !localDeletedSet.has(p.codigoInterno)
+          (p) =>
+            !localDeletedSet.has(p.id) &&
+            !localDeletedSet.has(p.codigoInterno) &&
+            !p.id?.startsWith('seed_fmp_') &&
+            !p.id?.startsWith('fmp_cat_')
         );
         // Se a memória estiver vazia (ex: primeiro carregamento sem dados em cache), consulta LocalStorage
         if (localPieces.length === 0) {
@@ -379,7 +403,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const parsed = JSON.parse(savedPiecesStr);
               if (Array.isArray(parsed) && parsed.length > 0) {
                 localPieces = parsed.filter(
-                  (p) => !localDeletedSet.has(p.id) && !localDeletedSet.has(p.codigoInterno)
+                  (p: any) =>
+                    !localDeletedSet.has(p.id) &&
+                    !localDeletedSet.has(p.codigoInterno) &&
+                    !p.id?.startsWith('seed_fmp_') &&
+                    !p.id?.startsWith('fmp_cat_')
                 );
               }
             }
@@ -388,9 +416,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
+        const localCustomers = customersRef.current.filter(
+          (c) => !c.id?.startsWith('cli_00') && !c.id?.startsWith('cli_01') && !c.id?.startsWith('cli_02')
+        );
+
         const payload = {
           clientPieces: localPieces,
-          clientCustomers: customersRef.current,
+          clientCustomers: localCustomers,
           clientSales: salesRef.current,
           clientReservations: reservationsRef.current,
           clientCategories: categoriesRef.current,
@@ -431,7 +463,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
           if (Array.isArray(db.pieces)) {
             const cleanPieces = db.pieces.filter(
-              (p: any) => !finalDeletedSet.has(p.id) && !finalDeletedSet.has(p.codigoInterno)
+              (p: any) =>
+                !finalDeletedSet.has(p.id) &&
+                !finalDeletedSet.has(p.codigoInterno) &&
+                !p.id?.startsWith('seed_fmp_') &&
+                !p.id?.startsWith('fmp_cat_')
             );
             if (JSON.stringify(piecesRef.current) !== JSON.stringify(cleanPieces)) {
               setPieces(cleanPieces);
@@ -446,12 +482,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setCategories(db.categories);
             safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(db.categories));
           }
-          if (
-            Array.isArray(db.customers) &&
-            JSON.stringify(customersRef.current) !== JSON.stringify(db.customers)
-          ) {
-            setCustomers(db.customers);
-            safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(db.customers));
+          if (Array.isArray(db.customers)) {
+            const cleanCustomers = db.customers.filter(
+              (c: any) =>
+                !c.id?.startsWith('cli_00') &&
+                !c.id?.startsWith('cli_01') &&
+                !c.id?.startsWith('cli_02')
+            );
+            if (JSON.stringify(customersRef.current) !== JSON.stringify(cleanCustomers)) {
+              setCustomers(cleanCustomers);
+              safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(cleanCustomers));
+            }
           }
           if (
             Array.isArray(db.sales) &&
@@ -650,7 +691,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
                 if (Array.isArray(db.pieces)) {
                   const cleanPieces = db.pieces.filter(
-                    (p: any) => !delSet.has(p.id) && !delSet.has(p.codigoInterno)
+                    (p: any) =>
+                      !delSet.has(p.id) &&
+                      !delSet.has(p.codigoInterno) &&
+                      !p.id?.startsWith('seed_fmp_') &&
+                      !p.id?.startsWith('fmp_cat_')
                   );
                   if (JSON.stringify(piecesRef.current) !== JSON.stringify(cleanPieces)) {
                     setPieces(cleanPieces);
@@ -658,12 +703,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     setServerPiecesCount(cleanPieces.length);
                   }
                 }
-                if (
-                  Array.isArray(db.customers) &&
-                  JSON.stringify(customersRef.current) !== JSON.stringify(db.customers)
-                ) {
-                  setCustomers(db.customers);
-                  safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(db.customers));
+                if (Array.isArray(db.customers)) {
+                  const cleanCustomers = db.customers.filter(
+                    (c: any) =>
+                      !c.id?.startsWith('cli_00') &&
+                      !c.id?.startsWith('cli_01') &&
+                      !c.id?.startsWith('cli_02')
+                  );
+                  if (JSON.stringify(customersRef.current) !== JSON.stringify(cleanCustomers)) {
+                    setCustomers(cleanCustomers);
+                    safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(cleanCustomers));
+                  }
                 }
                 if (
                   Array.isArray(db.sales) &&
@@ -1144,6 +1194,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             `${p.codigoInterno} - ${p.nome}`,
             p.status,
             updates.status
+          );
+        }
+
+        // Detectar alteração de foto
+        if (updates.fotoPrincipal !== undefined && updates.fotoPrincipal !== p.fotoPrincipal) {
+          newHistory.unshift({
+            id: 'hist_' + Date.now() + '_foto',
+            data: now,
+            tipo: 'Edição',
+            descricao: 'Foto da joia atualizada manualmente.',
+            usuario: user,
+          });
+          addAuditLog(
+            'Alteração de peça',
+            `${p.codigoInterno} - ${p.nome} (Foto)`,
+            undefined,
+            'Nova imagem vinculada à joia'
           );
         }
 
@@ -2036,14 +2103,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await res.json();
       if (data && data.success && data.database) {
         if (Array.isArray(data.database.pieces)) {
-          setPieces(data.database.pieces);
-          safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(data.database.pieces));
-          setServerPiecesCount(data.database.pieces.length);
+          const cleanPieces = data.database.pieces.filter(
+            (p: any) => p && p.id && !p.id.startsWith('seed_fmp_') && !p.id.startsWith('fmp_cat_')
+          );
+          setPieces(cleanPieces);
+          safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(cleanPieces));
+          setServerPiecesCount(cleanPieces.length);
         }
         return {
           success: true,
-          message: data.message || 'Catálogo completo carregado com sucesso!',
-          count: data.totalPieces,
+          message: data.message || 'Catálogo atualizado com sucesso!',
+          count: piecesRef.current.length,
         };
       }
       return { success: false, message: data?.message || 'Erro ao carregar catálogo.' };
@@ -2052,7 +2122,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Carga de Contatos (25 Clientes)
+  // Carga de Contatos
   const seedContacts = async () => {
     try {
       const res = await fetch('/api/database/seed-contacts', {
@@ -2065,13 +2135,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await res.json();
       if (data && data.success && data.database) {
         if (Array.isArray(data.database.customers)) {
-          setCustomers(data.database.customers);
-          safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(data.database.customers));
+          const cleanCust = data.database.customers.filter(
+            (c: any) => c && c.id && (!c.id.startsWith('cli_') || c.id.length > 8)
+          );
+          setCustomers(cleanCust);
+          safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(cleanCust));
         }
         return {
           success: true,
-          message: data.message || 'Contatos carregados com sucesso!',
-          count: data.totalCustomers,
+          message: data.message || 'Contatos atualizados com sucesso!',
+          count: customersRef.current.length,
         };
       }
       return { success: false, message: data?.message || 'Erro ao carregar contatos.' };
