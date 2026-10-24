@@ -95,6 +95,13 @@ const INITIAL_STORE_SETTINGS = {
     'Obrigada por escolher a Flor de Margarida Pratas! Suas joias foram embaladas com muito carinho e acompanham certificado de autenticidade da Prata 925.',
   chavePix: 'contato@flordemargaridapratas.com.br',
   bancoPix: 'Banco Inter / NuBank',
+  googleDriveSettings: {
+    enabled: true,
+    folderId: '1FoZ4NdcjJEQKmJBQ6GG0-i9fH2AO-ZfO',
+    folderUrl: 'https://drive.google.com/drive/folders/1FoZ4NdcjJEQKmJBQ6GG0-i9fH2AO-ZfO?usp=drive_link',
+    autoUploadPhotos: true,
+    fallbackToServer: true,
+  },
 };
 
 // Processa fotos base64 enviadas pelo cliente e as grava no disco físico em data/uploads/

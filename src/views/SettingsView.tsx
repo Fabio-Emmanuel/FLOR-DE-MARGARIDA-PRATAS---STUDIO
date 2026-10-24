@@ -28,6 +28,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
+import { GoogleDriveSettingsCard } from '../components/common/GoogleDriveSettingsCard';
 
 export const SettingsView: React.FC = () => {
   const {
@@ -540,6 +541,9 @@ export const SettingsView: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {/* Bloco: Integração com o Google Drive para Fotos das Joias */}
+      <GoogleDriveSettingsCard />
 
       {/* Bloco: Sincronização em Nuvem & Atualização do App (Replicação entre Administradores) */}
       <div className="p-5 bg-gradient-to-br from-stone-50 to-emerald-50/40 rounded-2xl border border-emerald-200/80 shadow-xs space-y-4">

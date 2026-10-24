@@ -211,6 +211,14 @@ export interface ReminderSettings {
   autoCheckIntervalMinutes: number; // intervalo de checagem automática (minutos)
 }
 
+export interface GoogleDriveSettings {
+  enabled: boolean;
+  folderId: string;
+  folderUrl: string;
+  autoUploadPhotos: boolean;
+  fallbackToServer: boolean;
+}
+
 export interface StoreSettings {
   nomeLoja: string;
   cnpj?: string;
@@ -225,4 +233,6 @@ export interface StoreSettings {
   bancoPix: string;
   titularPix?: string;
   reminderSettings?: ReminderSettings;
+  googleDriveSettings?: GoogleDriveSettings;
 }
+

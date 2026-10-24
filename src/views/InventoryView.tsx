@@ -11,6 +11,13 @@ import {
   JEWELRY_IMAGE_PRESETS,
   JewelryImagePreset,
 } from '../utils/imageCompressor';
+import { GoogleDrivePhotoField } from '../components/common/GoogleDrivePhotoField';
+import {
+  isGoogleDriveConnected,
+  uploadPhotoToGoogleDrive,
+  DEFAULT_DRIVE_FOLDER_ID,
+  DEFAULT_DRIVE_FOLDER_URL,
+} from '../services/googleDriveService';
 import {
   formatCurrency,
   formatDateBR,
@@ -47,6 +54,8 @@ import {
   Database,
   Users,
   Camera,
+  Cloud,
+  ExternalLink,
 } from 'lucide-react';
 
 // Helper para converter valores monetários digitados (suporta "129,90", "129.90", "R$ 120", etc.)
@@ -296,7 +305,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return filteredPieces.slice(start, start + itemsPerPage);
   }, [filteredPieces, currentPage]);
 
-  // Upload e compressão de Imagem diretamente para o servidor (/data/uploads/)
+  // Upload e compressão de Imagem (Google Drive / Servidor)
   const handleImageFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
     setter: (val: string) => void,
@@ -306,7 +315,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     if (file) {
       setIsProcessingImage(true);
       try {
-        const permanentUrl = await uploadImageToServer(file, nameHint || formNome || 'joia');
+        let permanentUrl = '';
+        if (isGoogleDriveConnected()) {
+          try {
+            const driveRes = await uploadPhotoToGoogleDrive(file, nameHint || formNome || 'joia');
+            permanentUrl = driveRes.url;
+            setSuccessNotification('☁️ Foto enviada e salva na pasta do Google Drive!');
+            setTimeout(() => setSuccessNotification(null), 5000);
+            uploadImageToServer(file, nameHint || formNome || 'joia').catch(() => {});
+          } catch (dErr) {
+            console.warn('Upload Google Drive falhou, usando servidor local:', dErr);
+            permanentUrl = await uploadImageToServer(file, nameHint || formNome || 'joia');
+          }
+        } else {
+          permanentUrl = await uploadImageToServer(file, nameHint || formNome || 'joia');
+        }
         setter(permanentUrl);
       } catch (err) {
         console.error('Erro ao processar imagem:', err);
@@ -328,14 +351,33 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setIsProcessingImage(true);
     try {
       let finalUrl = '';
-      if (typeof photoSource === 'string') {
-        if (photoSource.startsWith('data:image/')) {
-          finalUrl = await uploadImageToServer(photoSource, 'joia_' + pieceId);
-        } else {
-          finalUrl = photoSource.trim();
+      if (isGoogleDriveConnected()) {
+        try {
+          const driveRes = await uploadPhotoToGoogleDrive(photoSource, 'joia_' + pieceId);
+          finalUrl = driveRes.url;
+          setSuccessNotification('☁️ Foto da joia salva com sucesso na pasta do Google Drive!');
+          setTimeout(() => setSuccessNotification(null), 5000);
+          uploadImageToServer(photoSource, 'joia_' + pieceId).catch(() => {});
+        } catch (dErr) {
+          console.warn('Falha no upload para o Google Drive, usando servidor:', dErr);
+          if (typeof photoSource === 'string') {
+            finalUrl = photoSource.startsWith('data:image/')
+              ? await uploadImageToServer(photoSource, 'joia_' + pieceId)
+              : photoSource.trim();
+          } else {
+            finalUrl = await uploadImageToServer(photoSource, 'joia_' + pieceId);
+          }
         }
       } else {
-        finalUrl = await uploadImageToServer(photoSource, 'joia_' + pieceId);
+        if (typeof photoSource === 'string') {
+          if (photoSource.startsWith('data:image/')) {
+            finalUrl = await uploadImageToServer(photoSource, 'joia_' + pieceId);
+          } else {
+            finalUrl = photoSource.trim();
+          }
+        } else {
+          finalUrl = await uploadImageToServer(photoSource, 'joia_' + pieceId);
+        }
       }
 
       if (!finalUrl) {
@@ -1776,82 +1818,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               />
             </div>
 
-            {/* Upload e Foto da Peça */}
+            {/* Foto da Peça com suporte a Câmera, Anexo e Google Drive */}
             <div className="sm:col-span-2 space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-semibold text-stone-700">
-                  Foto Principal da Joia
-                </label>
-                {isProcessingImage && (
-                  <span className="text-xs text-amber-700 flex items-center gap-1 font-medium animate-pulse">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Otimizando foto...
-                  </span>
-                )}
-              </div>
-
-              <div className="flex gap-2 items-center">
-                <input
-                  type="text"
-                  placeholder="Link da imagem ou anexe um arquivo pelo botão ao lado"
-                  value={formFotoPrincipal}
-                  onChange={(e) => setFormFotoPrincipal(e.target.value)}
-                  className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
-                />
-                <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0">
-                  <Upload className="w-4 h-4 text-stone-600" />
-                  <span>Anexar / Foto</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handleImageFileChange(e, setFormFotoPrincipal, formNome)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGalleryTarget('single');
-                    setIsGalleryModalOpen(true);
-                  }}
-                  className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                  title="Abrir Galeria Completa de Joias"
-                >
-                  <Sparkles className="w-4 h-4 text-amber-700" />
-                  <span>Galeria de Fotos</span>
-                </button>
-              </div>
-
-              {/* Pré-visualização da Imagem Selecionada */}
-              {formFotoPrincipal && (
-                <div className="flex items-center gap-3 p-2 bg-stone-50 border border-stone-200 rounded-xl">
-                  <img
-                    src={formFotoPrincipal}
-                    alt="Pré-visualização"
-                    className="w-12 h-12 object-cover rounded-lg border border-stone-300 shrink-0"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src = getDefaultImageForCategory(formCategoria);
-                    }}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <span className="text-xs font-semibold text-stone-800 block truncate">
-                      Foto pronta para o cadastro
-                    </span>
-                    <span className="text-[11px] text-stone-500">
-                      {formFotoPrincipal.startsWith('/api/uploads/')
-                        ? 'Salva com sucesso no disco do servidor'
-                        : 'Vinculada ao cadastro da joia'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setFormFotoPrincipal('')}
-                    className="text-xs text-rose-600 hover:text-rose-800 font-semibold px-2 py-1 rounded-lg hover:bg-rose-50 cursor-pointer"
-                  >
-                    Remover
-                  </button>
-                </div>
-              )}
+              <GoogleDrivePhotoField
+                value={formFotoPrincipal}
+                onChange={setFormFotoPrincipal}
+                pieceNameHint={formNome || 'joia'}
+                onOpenGallery={() => {
+                  setGalleryTarget('single');
+                  setIsGalleryModalOpen(true);
+                }}
+              />
 
               {/* Atalhos com Fotos Prontas da Categoria Selecionada */}
               <div className="pt-1">
@@ -2169,40 +2146,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Foto do Modelo (URL ou Arquivo)
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="URL da foto ou anexe um arquivo"
-                  value={batchFoto}
-                  onChange={(e) => setBatchFoto(e.target.value)}
-                  className="flex-1 text-xs sm:text-sm p-2.5 rounded-xl border border-stone-300 text-stone-900"
-                />
-                <label className="px-3.5 py-2.5 bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-xl cursor-pointer text-stone-700 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0">
-                  <Upload className="w-4 h-4" />
-                  <span>Foto</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handleImageFileChange(e, setBatchFoto)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGalleryTarget('batch');
-                    setIsGalleryModalOpen(true);
-                  }}
-                  className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                  title="Abrir Galeria de Fotos de Joias"
-                >
-                  <Sparkles className="w-4 h-4 text-amber-700" />
-                  <span>Galeria</span>
-                </button>
-              </div>
+              <GoogleDrivePhotoField
+                value={batchFoto}
+                onChange={setBatchFoto}
+                pieceNameHint={batchModeloNome || 'modelo'}
+                label="Foto do Modelo (salva no Google Drive e aplicada a todas as peças)"
+                onOpenGallery={() => {
+                  setGalleryTarget('batch');
+                  setIsGalleryModalOpen(true);
+                }}
+              />
             </div>
           </div>
 
@@ -2412,107 +2365,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 />
               </div>
 
-              {/* Foto da Peça na Edição com Pré-visualização, Câmera, Upload e Galeria */}
-              <div className="sm:col-span-2 space-y-2.5 p-3.5 bg-stone-50 rounded-2xl border border-stone-200">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-stone-800">
-                    Foto da Peça
-                  </label>
-                  {isProcessingImage && (
-                    <span className="text-xs text-amber-700 flex items-center gap-1 font-semibold animate-pulse">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Salvando foto...
-                    </span>
-                  )}
-                </div>
-
-                {/* Pré-visualização com miniatura da foto */}
-                <div className="flex items-center gap-3">
-                  <div className="w-16 h-16 rounded-xl overflow-hidden bg-stone-200 border border-stone-300 shrink-0 shadow-2xs">
-                    <img
-                      src={editingPiece.fotoPrincipal}
-                      alt={editingPiece.nome}
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = getDefaultImageForCategory(editingPiece.categoria);
-                      }}
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="text-xs font-semibold text-stone-800 truncate">
-                      {editingPiece.fotoPrincipal?.startsWith('/api/uploads/')
-                        ? '✓ Foto salva no disco do servidor'
-                        : 'Foto atual da joia'}
-                    </div>
-                    <p className="text-[11px] text-stone-500">
-                      Tire uma foto nova com a câmera do celular ou escolha um arquivo.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Ações para alterar a foto */}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {/* Tirar Foto Agora (Câmera) */}
-                  <label className="px-3 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl cursor-pointer text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs">
-                    <Camera className="w-3.5 h-3.5 text-amber-300" />
-                    <span>Tirar Foto (Câmera)</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) =>
-                        handleImageFileChange(
-                          e,
-                          (url) => setEditingPiece({ ...editingPiece, fotoPrincipal: url }),
-                          editingPiece.nome || editingPiece.codigoInterno
-                        )
-                      }
-                    />
-                  </label>
-
-                  {/* Escolher Arquivo do Dispositivo */}
-                  <label className="px-3 py-2 bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 rounded-xl cursor-pointer text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs">
-                    <Upload className="w-3.5 h-3.5 text-stone-600" />
-                    <span>Escolher Arquivo</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) =>
-                        handleImageFileChange(
-                          e,
-                          (url) => setEditingPiece({ ...editingPiece, fotoPrincipal: url }),
-                          editingPiece.nome || editingPiece.codigoInterno
-                        )
-                      }
-                    />
-                  </label>
-
-                  {/* Escolher da Galeria */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGalleryTarget('edit');
-                      setIsGalleryModalOpen(true);
-                    }}
-                    className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl cursor-pointer text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-700" />
-                    <span>Galeria em Prata</span>
-                  </button>
-                </div>
-
-                {/* Input de URL manual */}
-                <div className="pt-1">
-                  <input
-                    type="text"
-                    value={editingPiece.fotoPrincipal}
-                    onChange={(e) => setEditingPiece({ ...editingPiece, fotoPrincipal: e.target.value })}
-                    placeholder="Ou cole a URL direta da imagem aqui"
-                    className="w-full text-xs p-2.5 rounded-xl border border-stone-300 text-stone-900 bg-white"
-                  />
-                </div>
+              {/* Foto da Peça na Edição com Google Drive, Câmera e Upload */}
+              <div className="sm:col-span-2">
+                <GoogleDrivePhotoField
+                  value={editingPiece.fotoPrincipal}
+                  onChange={(url) => setEditingPiece({ ...editingPiece, fotoPrincipal: url })}
+                  pieceNameHint={editingPiece.nome || editingPiece.codigoInterno}
+                  label="Foto da Peça"
+                  onOpenGallery={() => {
+                    setGalleryTarget('edit');
+                    setIsGalleryModalOpen(true);
+                  }}
+                />
               </div>
             </div>
 
@@ -2613,6 +2477,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* Aviso Google Drive */}
+            <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200/80 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cloud className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span className="font-semibold text-indigo-950 truncate">
+                  Fotos salvas na pasta Flor de Margarida no Google Drive
+                </span>
+              </div>
+              <a
+                href={DEFAULT_DRIVE_FOLDER_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 underline flex items-center gap-1 shrink-0"
+              >
+                Abrir Pasta <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
 
             {/* Opções de Carga */}
