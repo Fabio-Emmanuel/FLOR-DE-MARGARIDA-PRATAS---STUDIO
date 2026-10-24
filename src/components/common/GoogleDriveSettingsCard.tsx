@@ -253,6 +253,17 @@ export const GoogleDriveSettingsCard: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Instrução para Múltiplos Celulares / Contas Google */}
+        <div className="p-3.5 bg-indigo-50/70 rounded-xl border border-indigo-200/80 text-xs text-indigo-950 space-y-1">
+          <div className="font-bold flex items-center gap-1.5">
+            <CheckCircle className="w-4 h-4 text-indigo-600 shrink-0" />
+            <span>Uso em Múltiplos Celulares (Contas Google Distintas)</span>
+          </div>
+          <p className="text-[11px] text-indigo-900/90 leading-relaxed">
+            Contas autorizadas: <strong>prof.fabioejm@gmail.com</strong> e <strong>acarolinelopes.88@gmail.com</strong>. Para que ambas salvem fotos na mesma pasta, certifique-se de que a pasta no Google Drive esteja compartilhada com <strong>acarolinelopes.88@gmail.com</strong> com permissão de <strong>Editor</strong> (ou <em>"Qualquer pessoa com o link pode editar"</em>). Além disso, todas as fotos também ficam salvas no servidor central do app, aparecendo instantaneamente nos dois celulares.
+          </p>
+        </div>
       </div>
     </div>
   );

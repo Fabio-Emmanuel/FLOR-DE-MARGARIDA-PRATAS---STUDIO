@@ -254,34 +254,60 @@ export async function uploadPhotoToGoogleDrive(
     metadata.parents = [folderId];
   }
 
-  const boundary = '-------fmp_drive_upload_boundary_' + Date.now();
-  const delimiter = `\r\n--${boundary}\r\n`;
-  const closeDelimiter = `\r\n--${boundary}--`;
+  const buildMultipartBody = (metaObj: any) => {
+    const boundary = '-------fmp_drive_upload_boundary_' + Date.now();
+    const delimiter = `\r\n--${boundary}\r\n`;
+    const closeDelimiter = `\r\n--${boundary}--`;
+    const body = new Blob(
+      [
+        delimiter,
+        'Content-Type: application/json; charset=UTF-8\r\n\r\n',
+        JSON.stringify(metaObj),
+        delimiter,
+        `Content-Type: ${mimeType}\r\n\r\n`,
+        blob,
+        closeDelimiter,
+      ],
+      { type: `multipart/related; boundary=${boundary}` }
+    );
+    return body;
+  };
 
-  const multipartRequestBody = new Blob(
-    [
-      delimiter,
-      'Content-Type: application/json; charset=UTF-8\r\n\r\n',
-      JSON.stringify(metadata),
-      delimiter,
-      `Content-Type: ${mimeType}\r\n\r\n`,
-      blob,
-      closeDelimiter,
-    ],
-    { type: `multipart/related; boundary=${boundary}` }
-  );
-
-  // 5. Faz a requisição de upload para o Google Drive
-  const uploadResponse = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,webContentLink,thumbnailLink',
+  // 5. Faz a requisição de upload para o Google Drive (com suporte a pastas compartilhadas)
+  let uploadResponse = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,webContentLink,thumbnailLink',
     {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
       },
-      body: multipartRequestBody,
+      body: buildMultipartBody(metadata),
     }
   );
+
+  // Caso a conta secundária não tenha permissão de Editor na pasta compartilhada (403/404),
+  // faz fallback automático salvando no Google Drive da própria conta conectada para não perder a foto
+  let savedInRootFallback = false;
+  if (!uploadResponse.ok && (uploadResponse.status === 403 || uploadResponse.status === 404) && metadata.parents) {
+    console.warn(
+      '[Google Drive] Pasta compartilhada inacessível para esta conta (status ' +
+        uploadResponse.status +
+        '). Salvando no Google Drive principal da conta conectada...'
+    );
+    const rootMetadata = { ...metadata };
+    delete rootMetadata.parents;
+    uploadResponse = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,webContentLink,thumbnailLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: buildMultipartBody(rootMetadata),
+      }
+    );
+    savedInRootFallback = true;
+  }
 
   if (!uploadResponse.ok) {
     const errorBody = await uploadResponse.text();
@@ -300,9 +326,9 @@ export async function uploadPhotoToGoogleDrive(
   const fileData = await uploadResponse.json();
   const fileId = fileData.id;
 
-  // 6. Tenta definir permissão pública de leitura para que a foto possa ser exibida nos cards do app
+  // 6. Define permissão pública de leitura para que a foto apareça nos dois celulares e em qualquer conta
   try {
-    await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}/permissions`, {
+    await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}/permissions?supportsAllDrives=true`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -327,6 +353,8 @@ export async function uploadPhotoToGoogleDrive(
     driveFileId: fileId,
     webViewLink: fileData.webViewLink || `https://drive.google.com/file/d/${fileId}/view`,
     folderId,
-    message: `Foto enviada com sucesso para a pasta do Google Drive!`,
+    message: savedInRootFallback
+      ? 'Foto salva no Google Drive da conta conectada (compartilhe a pasta principal como Editor para salvar direto nela)!'
+      : 'Foto enviada com sucesso para a pasta do Google Drive!',
   };
 }
