@@ -1382,18 +1382,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, message: `Peça ${item.peca.codigoInterno} não encontrada no cadastro.` };
       }
 
-      // Se estiver reservada, validar se é do mesmo cliente
-      if (pieceCurrent.status === 'Reservada') {
-        const res = reservations.find(
-          (r) => r.pecaId === pieceCurrent.id && r.status === 'Ativa'
-        );
-        if (!res || !clienteId || res.clienteId !== clienteId) {
-          return {
-            success: false,
-            message: `A peça ${pieceCurrent.codigoInterno} está reservada para outro cliente.`,
-          };
-        }
-      } else if (pieceCurrent.status !== 'Disponível') {
+      // Permitir venda de peças Disponíveis ou Reservadas (a reserva ativa será concluída automaticamente abaixo)
+      if (pieceCurrent.status !== 'Disponível' && pieceCurrent.status !== 'Reservada') {
         return {
           success: false,
           message: `A peça ${pieceCurrent.codigoInterno} (${pieceCurrent.nome}) não está disponível para venda (Status: ${pieceCurrent.status}).`,

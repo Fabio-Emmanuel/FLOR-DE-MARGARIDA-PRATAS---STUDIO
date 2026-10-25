@@ -36,12 +36,13 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
   preSelectedPiece,
   onSaleCreated,
 }) => {
-  const { pieces, customers, addCustomer, createSale, reservations } = useApp();
+  const { pieces, customers, addCustomer, createSale, reservations, syncWithServer } = useApp();
 
   // Estado do Carrinho / Peças com Quantidade
   const [cartItems, setCartItems] = useState<{ piece: Piece; quantidade: number }[]>([]);
   const [searchPieceQuery, setSearchPieceQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('Todas');
+  const [showAllRegistered, setShowAllRegistered] = useState(false);
 
   // Estado do Cliente
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -73,6 +74,13 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
 
   const [errorMessage, setErrorMessage] = useState('');
 
+  // Sincronizar estoque com o servidor sempre que abrir o modal de venda
+  React.useEffect(() => {
+    if (isOpen) {
+      syncWithServer(false, false).catch(() => {});
+    }
+  }, [isOpen]);
+
   // Inicializar com peça pré-selecionada (ex: vindo do botão "Vender" no estoque ou reserva)
   React.useEffect(() => {
     if (preSelectedPiece && isOpen) {
@@ -85,25 +93,21 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
     }
   }, [preSelectedPiece, isOpen]);
 
-  // Peças disponíveis para adicionar
+  // Peças disponíveis para adicionar (sem limite de 8 itens)
   const availablePieces = useMemo(() => {
     return pieces.filter((p) => {
-      // Já está no carrinho e esgotou a quantidade disponível?
+      const saldoDisponivel = Number(p.quantidade ?? 1);
       const inCart = cartItems.find((item) => item.piece.id === p.id);
-      const saldoDisponivel = p.quantidade ?? 1;
-      if (inCart && inCart.quantidade >= saldoDisponivel) return false;
 
-      // Se o saldo for 0 e não for reservada para este cliente, não lista
-      if (saldoDisponivel <= 0 && p.status !== 'Reservada') return false;
+      if (!showAllRegistered) {
+        // Já está no carrinho e esgotou a quantidade disponível?
+        if (inCart && inCart.quantidade >= Math.max(1, saldoDisponivel)) return false;
 
-      // Status deve ser Disponível OU se for reservada por este cliente
-      if (p.status !== 'Disponível') {
-        if (p.status === 'Reservada' && selectedCustomerId) {
-          const res = reservations.find(
-            (r) => r.pecaId === p.id && r.status === 'Ativa' && r.clienteId === selectedCustomerId
-          );
-          if (!res) return false;
-        } else {
+        // Se o saldo for <= 0 e não for reservada, não está disponível para venda
+        if (saldoDisponivel <= 0 && p.status !== 'Reservada') return false;
+
+        // Mostrar peças Disponíveis e Reservadas (ocultar apenas Vendida, Devolvida ou Inativa no modo padrão)
+        if (p.status === 'Vendida' || p.status === 'Devolvida' || p.status === 'Inativa') {
           return false;
         }
       }
@@ -113,20 +117,23 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
 
       // Filtro de Busca
       if (searchPieceQuery.trim()) {
-        const q = searchPieceQuery.toLowerCase();
-        const matchName = p.nome.toLowerCase().includes(q);
-        const matchCode = p.codigoInterno.toLowerCase().includes(q);
-        const matchModel = p.colecaoModelo?.toLowerCase().includes(q) || false;
-        return matchName || matchCode || matchModel;
+        const q = searchPieceQuery.toLowerCase().trim();
+        const matchName = (p.nome || '').toLowerCase().includes(q);
+        const matchCode = (p.codigoInterno || '').toLowerCase().includes(q);
+        const matchModel = (p.colecaoModelo || '').toLowerCase().includes(q);
+        const matchCategory = (p.categoria || '').toLowerCase().includes(q);
+        const matchSize = (p.tamanho || '').toLowerCase().includes(q);
+        const matchSilver = (p.tipoPrata || '').toLowerCase().includes(q);
+        return matchName || matchCode || matchModel || matchCategory || matchSize || matchSilver;
       }
 
       return true;
     });
-  }, [pieces, cartItems, selectedCustomerId, reservations, filterCategory, searchPieceQuery]);
+  }, [pieces, cartItems, showAllRegistered, filterCategory, searchPieceQuery]);
 
   // Categorias para filtro
   const categoriesList = useMemo(() => {
-    const set = new Set(pieces.map((p) => p.categoria));
+    const set = new Set(pieces.map((p) => p.categoria).filter(Boolean));
     return ['Todas', ...Array.from(set)];
   }, [pieces]);
 
@@ -145,9 +152,19 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
 
   // Manipular Adição de Peça ao Carrinho
   const handleAddPiece = (piece: Piece) => {
+    // Se a peça estiver reservada e nenhum cliente estiver selecionado, vincula automaticamente o cliente da reserva
+    if (piece.status === 'Reservada' && !selectedCustomerId) {
+      const activeRes = reservations.find(
+        (r) => r.pecaId === piece.id && r.status === 'Ativa'
+      );
+      if (activeRes?.clienteId) {
+        setSelectedCustomerId(activeRes.clienteId);
+      }
+    }
+
     setCartItems((prev) => {
       const existing = prev.find((item) => item.piece.id === piece.id);
-      const saldoMaximo = Math.max(1, piece.quantidade ?? 1);
+      const saldoMaximo = Math.max(1, Number(piece.quantidade ?? 1));
 
       if (existing) {
         if (existing.quantidade < saldoMaximo) {
@@ -468,13 +485,13 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
           )}
 
           {/* Busca e Adição de Peças */}
-          <div className="pt-2">
-            <div className="flex flex-col sm:flex-row gap-2 mb-2">
+          <div className="pt-2 space-y-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-3 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Pesquisar por código (ex: FMP-0001), nome ou modelo..."
+                  placeholder="Pesquisar por código (ex: FMP-0001), nome, categoria ou modelo..."
                   value={searchPieceQuery}
                   onChange={(e) => setSearchPieceQuery(e.target.value)}
                   className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-stone-300 bg-white text-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-900"
@@ -491,56 +508,137 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
               </select>
             </div>
 
-            {/* Grid compacto de peças disponíveis para adicionar */}
-            <div className="max-h-52 overflow-y-auto border border-stone-200 rounded-xl divide-y divide-stone-100 bg-white">
+            {/* Contador de joias cadastradas e filtro de visualização */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-stone-500">
+              <span>
+                Exibindo <strong className="text-stone-800">{availablePieces.length}</strong> de{' '}
+                <strong className="text-stone-800">{pieces.length}</strong> joia(s) cadastrada(s)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAllRegistered((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                    showAllRegistered
+                      ? 'bg-stone-800 text-white border-stone-800'
+                      : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                  }`}
+                >
+                  {showAllRegistered
+                    ? 'Mostrando todas as cadastradas (filtrar disponíveis)'
+                    : `Ver todas as cadastradas (${pieces.length})`}
+                </button>
+              </div>
+            </div>
+
+            {/* Lista completa de peças para adicionar (sem limite de 8 itens) */}
+            <div className="max-h-72 overflow-y-auto border border-stone-200 rounded-xl divide-y divide-stone-100 bg-white">
               {availablePieces.length > 0 ? (
-                availablePieces.slice(0, 8).map((piece) => (
-                  <div
-                    key={piece.id}
-                    className="p-2.5 flex items-center justify-between gap-2 hover:bg-stone-50 transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={piece.fotoPrincipal}
-                        alt={piece.nome}
-                        className="w-9 h-9 object-cover rounded-lg border border-stone-200 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] font-mono font-bold text-stone-700 bg-stone-100 px-1 py-0.2 rounded">
-                            {piece.codigoInterno}
-                          </span>
-                          <span className="text-xs font-medium text-stone-800 truncate">{piece.nome}</span>
-                        </div>
-                        <div className="text-[11px] text-stone-400 flex items-center gap-1.5 mt-0.5">
-                          <span>{piece.categoria}</span>
-                          {piece.tamanho && <span>• {piece.tamanho}</span>}
-                          <span>• {piece.tipoPrata}</span>
-                          <span className="text-emerald-700 font-semibold bg-emerald-50 px-1 rounded text-[10px]">
-                            Estoque: {piece.quantidade ?? 1} un.
-                          </span>
+                availablePieces.map((piece) => {
+                  const saldoDisponivel = Number(piece.quantidade ?? 1);
+                  const inCart = cartItems.find((item) => item.piece.id === piece.id);
+                  const esgotadoNoCarrinho = Boolean(inCart && inCart.quantidade >= Math.max(1, saldoDisponivel));
+                  const indisponivelStatus =
+                    piece.status === 'Vendida' ||
+                    piece.status === 'Devolvida' ||
+                    piece.status === 'Inativa' ||
+                    (saldoDisponivel <= 0 && piece.status !== 'Reservada');
+                  const activeRes =
+                    piece.status === 'Reservada'
+                      ? reservations.find((r) => r.pecaId === piece.id && r.status === 'Ativa')
+                      : undefined;
+
+                  return (
+                    <div
+                      key={piece.id}
+                      className={`p-2.5 flex items-center justify-between gap-2 transition-colors ${
+                        esgotadoNoCarrinho || indisponivelStatus
+                          ? 'bg-stone-50/70 opacity-75'
+                          : 'hover:bg-stone-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={piece.fotoPrincipal}
+                          alt={piece.nome}
+                          className="w-10 h-10 object-cover rounded-lg border border-stone-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-mono font-bold text-stone-700 bg-stone-100 px-1.5 py-0.5 rounded">
+                              {piece.codigoInterno}
+                            </span>
+                            <span className="text-xs font-medium text-stone-800 truncate">{piece.nome}</span>
+                            {piece.status === 'Reservada' && (
+                              <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
+                                Reservada{activeRes?.clienteNome ? ` (${activeRes.clienteNome})` : ''}
+                              </span>
+                            )}
+                            {piece.status !== 'Disponível' && piece.status !== 'Reservada' && (
+                              <StatusBadge status={piece.status} />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-stone-400 flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span>{piece.categoria}</span>
+                            {piece.tamanho && <span>• {piece.tamanho}</span>}
+                            <span>• {piece.tipoPrata}</span>
+                            <span
+                              className={`font-semibold px-1.5 rounded text-[10px] ${
+                                saldoDisponivel > 0
+                                  ? 'text-emerald-700 bg-emerald-50'
+                                  : 'text-rose-700 bg-rose-50'
+                              }`}
+                            >
+                              Estoque: {saldoDisponivel} un.
+                            </span>
+                            {inCart && (
+                              <span className="text-[10px] font-semibold text-sky-700 bg-sky-50 px-1.5 rounded">
+                                No pedido: {inCart.quantidade} un.
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-bold text-stone-900">
-                        {formatCurrency(piece.precoVenda)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleAddPiece(piece)}
-                        className="px-2.5 py-1 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Adicionar</span>
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-bold text-stone-900">
+                          {formatCurrency(piece.precoVenda)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={esgotadoNoCarrinho || indisponivelStatus}
+                          onClick={() => handleAddPiece(piece)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
+                            esgotadoNoCarrinho || indisponivelStatus
+                              ? 'bg-stone-200 text-stone-500 cursor-not-allowed'
+                              : 'bg-stone-900 hover:bg-stone-800 text-white cursor-pointer active:scale-95'
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>
+                            {esgotadoNoCarrinho
+                              ? 'No pedido'
+                              : indisponivelStatus
+                              ? piece.status
+                              : 'Adicionar'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
-                <div className="p-4 text-center text-xs text-stone-400">
-                  Nenhuma peça disponível encontrada para os filtros aplicados.
+                <div className="p-4 text-center text-xs text-stone-400 space-y-2">
+                  <p>Nenhuma peça encontrada para os filtros aplicados.</p>
+                  {!showAllRegistered && pieces.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllRegistered(true)}
+                      className="text-xs font-semibold text-stone-800 underline cursor-pointer"
+                    >
+                      Ver todas as {pieces.length} joias cadastradas (incluindo já adicionadas ou vendidas)
+                    </button>
+                  )}
                 </div>
               )}
             </div>
