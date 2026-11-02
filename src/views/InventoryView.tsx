@@ -96,6 +96,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     currentUser,
     syncStatus,
     syncWithServer,
+    recoverLostPieces,
     lastSyncTime,
     runConsistencyCheck,
   } = useApp();
@@ -707,6 +708,27 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <span className="sm:hidden">Diagnóstico</span>
           </button>
 
+          {/* Botão Recuperar Joias (Nuvem / Google Drive / Histórico) */}
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await recoverLostPieces(true);
+              setSuccessNotification(res.message);
+              setTimeout(() => setSuccessNotification(null), 6000);
+            }}
+            disabled={syncStatus === 'syncing'}
+            className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-xl text-xs sm:text-sm font-semibold border border-amber-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Recuperar joias cadastradas a partir do Google Drive, cofre do aparelho e histórico"
+          >
+            <Cloud
+              className={`w-3.5 h-3.5 text-amber-700 ${
+                syncStatus === 'syncing' ? 'animate-bounce' : ''
+              }`}
+            />
+            <span className="hidden sm:inline">Recuperar Joias (Drive / Nuvem)</span>
+            <span className="sm:hidden">Recuperar Joias</span>
+          </button>
+
           {/* Botão Atualizar Estoque e Sincronizar */}
           <button
             type="button"
@@ -912,20 +934,49 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* EXIBIÇÃO: CARDS COM FOTOS OU TABELA */}
       {filteredPieces.length === 0 ? (
-        <div className="p-12 bg-white rounded-2xl border border-stone-200 text-center space-y-3 shadow-xs">
-          <div className="w-12 h-12 mx-auto rounded-full bg-stone-100 flex items-center justify-center text-stone-400">
-            <Layers className="w-6 h-6" />
+        <div className="p-10 sm:p-12 bg-white rounded-2xl border border-stone-200 text-center space-y-4 shadow-xs">
+          <div className="w-12 h-12 mx-auto rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+            <Cloud className="w-6 h-6" />
           </div>
-          <div className="text-sm font-semibold text-stone-800">
+          <div className="text-sm sm:text-base font-semibold text-stone-800">
             {search || selectedCategory !== 'Todas' || selectedStatus !== 'Todos'
               ? 'Nenhuma joia encontrada com os filtros aplicados.'
-              : 'Nenhuma joia cadastrada no acervo.'}
+              : 'Nenhuma joia exibida neste momento.'}
           </div>
-          <p className="text-xs text-stone-500 max-w-md mx-auto">
+          <p className="text-xs text-stone-500 max-w-lg mx-auto leading-relaxed">
             {search || selectedCategory !== 'Todas' || selectedStatus !== 'Todos'
               ? 'Tente remover os filtros ou buscar por outro código ou modelo.'
-              : 'Cadastre suas peças de prata 925 clicando no botão "+ Nova Peça" ou "+ Adicionar em Lote" no topo da tela.'}
+              : 'Se você já cadastrou peças anteriormente ou enviou fotos para a pasta do Google Drive, clique no botão abaixo para recuperar automaticamente suas joias e fotos da nuvem e do histórico.'}
           </p>
+          {!(search || selectedCategory !== 'Todas' || selectedStatus !== 'Todos') && (
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await recoverLostPieces(true);
+                  setSuccessNotification(res.message);
+                  setTimeout(() => setSuccessNotification(null), 6000);
+                }}
+                disabled={syncStatus === 'syncing'}
+                className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs flex items-center gap-2 transition-all cursor-pointer"
+              >
+                <Cloud className="w-4 h-4" />
+                <span>
+                  {syncStatus === 'syncing'
+                    ? 'Recuperando Joias do Google Drive e Histórico...'
+                    : 'Recuperar Joias Cadastradas (Google Drive / Nuvem)'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsSingleAddOpen(true)}
+                className="px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Cadastrar Nova Peça</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : viewMode === 'cards' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">

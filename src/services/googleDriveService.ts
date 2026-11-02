@@ -358,3 +358,249 @@ export async function uploadPhotoToGoogleDrive(
       : 'Foto enviada com sucesso para a pasta do Google Drive!',
   };
 }
+
+export const CLOUD_DB_BACKUP_FILENAME = 'flordemargarida_database_cloud.json';
+let cachedBackupFileId: string | null = null;
+
+/**
+ * Salva/atualiza automaticamente uma cópia completa do banco de dados (peças, clientes, vendas, reservas)
+ * na pasta do Google Drive para garantir persistência permanente mesmo se o servidor reiniciar.
+ */
+export async function saveDatabaseBackupToGoogleDrive(
+  databasePayload: any,
+  targetFolderId: string = DEFAULT_DRIVE_FOLDER_ID
+): Promise<{ success: boolean; fileId?: string }> {
+  const token = cachedAccessToken;
+  if (!token) {
+    return { success: false };
+  }
+
+  try {
+    const folderId = extractFolderIdFromUrl(targetFolderId);
+    const jsonString = JSON.stringify(databasePayload, null, 2);
+    const jsonBlob = new Blob([jsonString], { type: 'application/json' });
+
+    // 1. Verifica se o arquivo de backup já existe no Google Drive
+    if (!cachedBackupFileId) {
+      const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(
+        `name = '${CLOUD_DB_BACKUP_FILENAME}' and trashed = false`
+      )}&fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+      const searchRes = await fetch(searchUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (searchRes.ok) {
+        const searchData = await searchRes.json();
+        if (Array.isArray(searchData.files) && searchData.files.length > 0) {
+          cachedBackupFileId = searchData.files[0].id;
+        }
+      }
+    }
+
+    // 2. Se já existe, atualiza o conteúdo via PATCH
+    if (cachedBackupFileId) {
+      const patchRes = await fetch(
+        `https://www.googleapis.com/upload/drive/v3/files/${cachedBackupFileId}?uploadType=media&supportsAllDrives=true`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json; charset=UTF-8',
+          },
+          body: jsonBlob,
+        }
+      );
+      if (patchRes.ok) {
+        return { success: true, fileId: cachedBackupFileId };
+      } else {
+        cachedBackupFileId = null;
+      }
+    }
+
+    // 3. Caso contrário, cria um novo arquivo de backup na pasta
+    const buildMultipart = (meta: any) => {
+      const boundary = '-------fmp_db_backup_boundary_' + Date.now();
+      const delimiter = `\r\n--${boundary}\r\n`;
+      const closeDelimiter = `\r\n--${boundary}--`;
+      return new Blob(
+        [
+          delimiter,
+          'Content-Type: application/json; charset=UTF-8\r\n\r\n',
+          JSON.stringify(meta),
+          delimiter,
+          'Content-Type: application/json; charset=UTF-8\r\n\r\n',
+          jsonBlob,
+          closeDelimiter,
+        ],
+        { type: `multipart/related; boundary=${boundary}` }
+      );
+    };
+
+    const metadata: any = {
+      name: CLOUD_DB_BACKUP_FILENAME,
+      mimeType: 'application/json',
+      description: 'Backup automático em nuvem do sistema Flor de Margarida Pratas',
+      parents: folderId ? [folderId] : undefined,
+    };
+
+    let createRes = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: buildMultipart(metadata),
+      }
+    );
+
+    if (!createRes.ok && (createRes.status === 403 || createRes.status === 404) && metadata.parents) {
+      const rootMeta = { ...metadata };
+      delete rootMeta.parents;
+      createRes = await fetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: buildMultipart(rootMeta),
+        }
+      );
+    }
+
+    if (createRes.ok) {
+      const created = await createRes.json();
+      cachedBackupFileId = created.id;
+      try {
+        await fetch(
+          `https://www.googleapis.com/drive/v3/files/${created.id}/permissions?supportsAllDrives=true`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ role: 'reader', type: 'anyone' }),
+          }
+        );
+      } catch {}
+      return { success: true, fileId: created.id };
+    }
+  } catch (err) {
+    console.warn('[Google Drive Backup] Aviso ao salvar backup em nuvem:', err);
+  }
+  return { success: false };
+}
+
+export interface DriveDiscoveredPhoto {
+  id: string;
+  name: string;
+  directUrl: string;
+  createdTime?: string;
+  description?: string;
+}
+
+/**
+ * Busca no Google Drive da conta conectada todos os backups e fotos de joias enviadas pelo app
+ */
+export async function recoverFromGoogleDrive(
+  connectIfNeeded: boolean = false
+): Promise<{
+  success: boolean;
+  backupDatabase?: any;
+  photos: DriveDiscoveredPhoto[];
+  message?: string;
+}> {
+  let token = cachedAccessToken;
+  if (!token && connectIfNeeded) {
+    try {
+      const authRes = await connectGoogleDrive();
+      token = authRes.accessToken;
+    } catch (err: any) {
+      return {
+        success: false,
+        photos: [],
+        message: err?.message || 'Não foi possível conectar ao Google Drive.',
+      };
+    }
+  }
+
+  if (!token) {
+    return {
+      success: false,
+      photos: [],
+      message: 'Google Drive não está conectado nesta sessão.',
+    };
+  }
+
+  try {
+    const listUrl =
+      'https://www.googleapis.com/drive/v3/files?pageSize=200&q=trashed=false&fields=files(id,name,mimeType,createdTime,description,webViewLink)&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=createdTime desc';
+    const res = await fetch(listUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (!res.ok) {
+      if (res.status === 401) {
+        cachedAccessToken = null;
+        notifyListeners();
+      }
+      return {
+        success: false,
+        photos: [],
+        message: `Erro ao consultar arquivos no Google Drive (HTTP ${res.status}).`,
+      };
+    }
+
+    const data = await res.json();
+    const files: any[] = Array.isArray(data.files) ? data.files : [];
+
+    let backupDatabase: any = null;
+    const backupFile = files.find((f) => f.name === CLOUD_DB_BACKUP_FILENAME);
+    if (backupFile) {
+      cachedBackupFileId = backupFile.id;
+      try {
+        const dlRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${backupFile.id}?alt=media&supportsAllDrives=true`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        if (dlRes.ok) {
+          backupDatabase = await dlRes.json();
+        }
+      } catch (e) {
+        console.warn('Erro ao baixar backup JSON do Google Drive:', e);
+      }
+    }
+
+    const photos: DriveDiscoveredPhoto[] = files
+      .filter(
+        (f) =>
+          f.id &&
+          f.name !== CLOUD_DB_BACKUP_FILENAME &&
+          ((f.mimeType && f.mimeType.startsWith('image/')) ||
+            /\.(jpg|jpeg|png|webp)$/i.test(f.name || ''))
+      )
+      .map((f) => ({
+        id: f.id,
+        name: f.name,
+        directUrl: `https://lh3.googleusercontent.com/d/${f.id}`,
+        createdTime: f.createdTime,
+        description: f.description,
+      }));
+
+    return {
+      success: true,
+      backupDatabase,
+      photos,
+      message: `Encontradas ${photos.length} foto(s) no Google Drive${
+        backupDatabase ? ' e 1 arquivo de backup completo' : ''
+      }.`,
+    };
+  } catch (err: any) {
+    console.warn('Erro ao recuperar dados do Google Drive:', err);
+    return {
+      success: false,
+      photos: [],
+      message: err?.message || 'Erro ao buscar dados no Google Drive.',
+    };
+  }
+}
+

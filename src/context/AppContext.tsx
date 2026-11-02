@@ -28,6 +28,16 @@ import {
   getCurrentDateTimeBR,
   isDateOverdue,
 } from '../utils/formatters';
+import {
+  reconstructPiecesFromHistoryAndDrive,
+  mergePiecesSafely,
+  sanitizeDeletedPieceIds,
+} from '../utils/pieceRecovery';
+import {
+  isGoogleDriveConnected,
+  saveDatabaseBackupToGoogleDrive,
+  recoverFromGoogleDrive,
+} from '../services/googleDriveService';
 
 interface AppContextType {
   currentUser: User | null;
@@ -152,12 +162,18 @@ interface AppContextType {
   importBackupJSON: (jsonStr: string) => { success: boolean; message: string };
   importSystemBackup: (jsonStr: string) => { success: boolean; message: string };
 
-  // Sincronização em Nuvem e Atualização do App
+  // Sincronização em Nuvem, Recuperação e Atualização do App
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   lastSyncTime: string | null;
   serverPiecesCount: number;
   syncWithServer: (forceUpload?: boolean, isManualClick?: boolean) => Promise<{ success: boolean; message: string; count?: number }>;
   forceCloudUpload: () => Promise<{ success: boolean; message: string }>;
+  recoverLostPieces: (connectDriveIfNeeded?: boolean) => Promise<{
+    success: boolean;
+    message: string;
+    totalPieces: number;
+    recoveredCount: number;
+  }>;
 
   // Auditoria de Consistência e Cargas de Alta Volumetria
   runConsistencyCheck: () => Promise<{
@@ -178,6 +194,7 @@ const STORAGE_KEYS = {
   CURRENT_USER: 'fmp_current_user',
   USERS: 'fmp_users',
   PIECES: 'fmp_pieces',
+  PIECES_VAULT: 'fmp_pieces_vault',
   CATEGORIES: 'fmp_categories',
   CUSTOMERS: 'fmp_customers',
   SALES: 'fmp_sales',
@@ -199,18 +216,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : INITIAL_USERS;
   });
 
-  // Peças (apenas as cadastradas manualmente)
+  // Peças (com recuperação automática do Cofre Local e Histórico de Auditoria/Vendas)
   const [pieces, setPieces] = useState<Piece[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.PIECES);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.filter(
-            (p: any) => p && p.id && !p.id.startsWith('seed_fmp_') && !p.id.startsWith('fmp_cat_')
-          );
+      // Limpa qualquer código FMP-xxxx antigo da lista de exclusão que bloqueava peças reais
+      let safeDeleted: string[] = [];
+      try {
+        const delRaw = localStorage.getItem('fmp_deleted_piece_ids');
+        if (delRaw) {
+          safeDeleted = sanitizeDeletedPieceIds(JSON.parse(delRaw));
+          localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(safeDeleted));
         }
-      }
+      } catch {}
+
+      const savedRaw = localStorage.getItem(STORAGE_KEYS.PIECES);
+      const vaultRaw = localStorage.getItem(STORAGE_KEYS.PIECES_VAULT);
+      const parsedSaved = savedRaw ? JSON.parse(savedRaw) : [];
+      const parsedVault = vaultRaw ? JSON.parse(vaultRaw) : [];
+
+      const mergedLocal = mergePiecesSafely(
+        Array.isArray(parsedSaved) ? parsedSaved : [],
+        Array.isArray(parsedVault) ? parsedVault : [],
+        safeDeleted
+      );
+
+      // Verifica se há peças nos logs locais, vendas ou reservas que precisam ser reconstruídas
+      const logsRaw = localStorage.getItem(STORAGE_KEYS.AUDIT_LOGS);
+      const salesRaw = localStorage.getItem(STORAGE_KEYS.SALES);
+      const resRaw = localStorage.getItem(STORAGE_KEYS.RESERVATIONS);
+
+      const rec = reconstructPiecesFromHistoryAndDrive({
+        existingPieces: mergedLocal,
+        auditLogs: logsRaw ? JSON.parse(logsRaw) : [],
+        sales: salesRaw ? JSON.parse(salesRaw) : [],
+        reservations: resRaw ? JSON.parse(resRaw) : [],
+        deletedIds: safeDeleted,
+      });
+
+      return rec.pieces;
     } catch {}
     return INITIAL_PIECES;
   });
@@ -268,7 +311,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       console.warn(`[LocalStorage] Aviso de cota ao gravar chave "${key}":`, err);
       try {
-        // Aliviar histórico de auditoria local se estiver grande para liberar espaço
         const logsStr = localStorage.getItem(STORAGE_KEYS.AUDIT_LOGS);
         if (logsStr) {
           const logs = JSON.parse(logsStr);
@@ -278,14 +320,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         localStorage.setItem(key, value);
       } catch (e) {
-        // Nunca altera ou corrompe as fotos do usuário com presets!
-        // O servidor central /data/database.json e /data/uploads/ preservam todos os dados de alta volumetria.
         console.warn(`[LocalStorage] Cota excedida no navegador para "${key}". Os dados estão preservados no servidor central.`, e);
       }
     }
   };
 
-  // Sincronização com LocalStorage
+  // Sincronização com LocalStorage + Cofre de Segurança (PIECES_VAULT nunca é limpo acidentalmente)
   useEffect(() => {
     safeSetItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
   }, [currentUser]);
@@ -296,6 +336,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(pieces));
+    if (pieces.length > 0) {
+      try {
+        const delRaw = localStorage.getItem('fmp_deleted_piece_ids');
+        const safeDeleted = delRaw ? sanitizeDeletedPieceIds(JSON.parse(delRaw)) : [];
+        const vaultRaw = localStorage.getItem(STORAGE_KEYS.PIECES_VAULT);
+        const vaultPieces = vaultRaw ? JSON.parse(vaultRaw) : [];
+        const mergedVault = mergePiecesSafely(pieces, Array.isArray(vaultPieces) ? vaultPieces : [], safeDeleted);
+        safeSetItem(STORAGE_KEYS.PIECES_VAULT, JSON.stringify(mergedVault));
+      } catch {}
+    }
   }, [pieces]);
 
   useEffect(() => {
@@ -356,7 +406,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
 
-  // Sincronização Inteligente com o Servidor Central
+  // Sincronização Inteligente e Não-Destrutiva com o Servidor Central
   const syncWithServer = useCallback(
     async (
       forceUpload: boolean = false,
@@ -367,54 +417,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       isSyncingRef.current = true;
 
-      // Somente altera o estado visual do botão ("Atualizando...") quando o usuário clicou manualmente no botão!
       if (isManualClick) {
         setSyncStatus('syncing');
       }
 
       try {
-        // Obter lista de peças excluídas para evitar ressuscitar itens deletados
+        // Obter lista de peças excluídas higienizada (apenas IDs peca_..., nunca códigos FMP-xxxx)
         let deletedPieceIds: string[] = [];
         try {
           const storedDelStr = localStorage.getItem('fmp_deleted_piece_ids');
           if (storedDelStr) {
-            deletedPieceIds = JSON.parse(storedDelStr);
+            deletedPieceIds = sanitizeDeletedPieceIds(JSON.parse(storedDelStr));
+            localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(deletedPieceIds));
           }
         } catch {
           // Fallback
         }
-        const localDeletedSet = new Set(deletedPieceIds);
 
-        // Obter estado atual das peças garantindo que peças deletadas não sejam reintroduzidas.
-        // O estado em memória piecesRef.current é a fonte autoritativa primária para evitar perdas
-        // caso o localStorage do navegador tenha atingido cota de armazenamento!
-        let localPieces = piecesRef.current.filter(
-          (p) =>
-            !localDeletedSet.has(p.id) &&
-            !localDeletedSet.has(p.codigoInterno) &&
-            !p.id?.startsWith('seed_fmp_') &&
-            !p.id?.startsWith('fmp_cat_')
-        );
-        // Se a memória estiver vazia (ex: primeiro carregamento sem dados em cache), consulta LocalStorage
-        if (localPieces.length === 0) {
-          try {
-            const savedPiecesStr = localStorage.getItem(STORAGE_KEYS.PIECES);
-            if (savedPiecesStr) {
-              const parsed = JSON.parse(savedPiecesStr);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                localPieces = parsed.filter(
-                  (p: any) =>
-                    !localDeletedSet.has(p.id) &&
-                    !localDeletedSet.has(p.codigoInterno) &&
-                    !p.id?.startsWith('seed_fmp_') &&
-                    !p.id?.startsWith('fmp_cat_')
-                );
-              }
+        // Unir peças em memória + localStorage + cofre local (vault)
+        let localPieces: Piece[] = mergePiecesSafely(piecesRef.current, [], deletedPieceIds);
+        try {
+          const savedPiecesStr = localStorage.getItem(STORAGE_KEYS.PIECES);
+          if (savedPiecesStr) {
+            const parsed = JSON.parse(savedPiecesStr);
+            if (Array.isArray(parsed)) {
+              localPieces = mergePiecesSafely(localPieces, parsed, deletedPieceIds);
             }
-          } catch {
-            // Fallback
           }
+          const vaultStr = localStorage.getItem(STORAGE_KEYS.PIECES_VAULT);
+          if (vaultStr) {
+            const vaultParsed = JSON.parse(vaultStr);
+            if (Array.isArray(vaultParsed)) {
+              localPieces = mergePiecesSafely(localPieces, vaultParsed, deletedPieceIds);
+            }
+          }
+        } catch {
+          // Fallback
         }
+
+        // Também reconstrói peças eventualmente presentes nos logs/vendas/reservas locais
+        const localReconstructed = reconstructPiecesFromHistoryAndDrive({
+          existingPieces: localPieces,
+          auditLogs: auditLogsRef.current,
+          sales: salesRef.current,
+          reservations: reservationsRef.current,
+          deletedPieceIds,
+        });
+        localPieces = localReconstructed.pieces;
 
         const localCustomers = customersRef.current.filter(
           (c) => !c.id?.startsWith('cli_00') && !c.id?.startsWith('cli_01') && !c.id?.startsWith('cli_02')
@@ -426,7 +475,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           clientSales: salesRef.current,
           clientReservations: reservationsRef.current,
           clientCategories: categoriesRef.current,
-          clientAuditLogs: auditLogsRef.current.slice(0, 50),
+          clientAuditLogs: auditLogsRef.current.slice(0, 200),
           clientStoreSettings: storeSettingsRef.current,
           deletedPieceIds,
           modifiedBy: currentUserRef.current ? currentUserRef.current.nome : 'Gerência',
@@ -447,34 +496,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (data && data.success && data.database) {
           const db = data.database;
 
-          // Atualiza lista de exclusões com dados do servidor
+          // Atualiza lista de exclusões com dados higienizados do servidor
           if (Array.isArray(db.deletedPieceIds)) {
             try {
-              const merged = Array.from(new Set([...deletedPieceIds, ...db.deletedPieceIds]));
+              const merged = sanitizeDeletedPieceIds([...deletedPieceIds, ...db.deletedPieceIds]);
               localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(merged));
               deletedPieceIds = merged;
             } catch {
               // Fallback
             }
           }
-          const finalDeletedSet = new Set(deletedPieceIds);
 
           isApplyingServerUpdateRef.current = true;
 
-          if (Array.isArray(db.pieces)) {
-            const cleanPieces = db.pieces.filter(
-              (p: any) =>
-                !finalDeletedSet.has(p.id) &&
-                !finalDeletedSet.has(p.codigoInterno) &&
-                !p.id?.startsWith('seed_fmp_') &&
-                !p.id?.startsWith('fmp_cat_')
-            );
-            if (JSON.stringify(piecesRef.current) !== JSON.stringify(cleanPieces)) {
-              setPieces(cleanPieces);
-              safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(cleanPieces));
-            }
-            setServerPiecesCount(cleanPieces.length);
+          // CRÍTICO: Nunca apagar peças locais se o servidor tiver reiniciado vazio!
+          // Sempre fazer união aditiva (mergePiecesSafely) entre servidor e cliente.
+          const serverPieces = Array.isArray(db.pieces) ? db.pieces : [];
+          const mergedPieces = mergePiecesSafely(serverPieces, localPieces, deletedPieceIds);
+
+          if (JSON.stringify(piecesRef.current) !== JSON.stringify(mergedPieces)) {
+            setPieces(mergedPieces);
+            safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(mergedPieces));
+            safeSetItem(STORAGE_KEYS.PIECES_VAULT, JSON.stringify(mergedPieces));
           }
+          setServerPiecesCount(mergedPieces.length);
+
           if (
             Array.isArray(db.categories) &&
             JSON.stringify(categoriesRef.current) !== JSON.stringify(db.categories)
@@ -537,7 +583,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
           setLastSyncTime(nowStr);
 
-          // Se foi clique manual, confirma sucesso e retorna ao estado normal após 2.5 segundos
+          // Salva cópia de segurança na pasta do Google Drive se estiver conectado e houver peças
+          if (mergedPieces.length > 0 && isGoogleDriveConnected()) {
+            saveDatabaseBackupToGoogleDrive({
+              ...db,
+              pieces: mergedPieces,
+              lastModified: new Date().toISOString(),
+            }).catch(() => {});
+          }
+
           if (isManualClick) {
             setSyncStatus('synced');
             setTimeout(() => {
@@ -545,25 +599,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }, 2500);
           }
 
-          // Força atualização de Service Worker / Cache do navegador se presente
-          if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-            try {
-              navigator.serviceWorker.getRegistrations().then((registrations) => {
-                for (const reg of registrations) {
-                  reg.update().catch(() => {});
-                }
-              });
-            } catch {
-              // Ignore
-            }
-          }
-
           return {
             success: true,
             message:
               data.message ||
-              `App atualizado! ${db.pieces?.length || 0} joias sincronizadas entre todos os administradores.`,
-            count: db.pieces?.length || 0,
+              `App atualizado! ${mergedPieces.length} joias sincronizadas entre todos os dispositivos.`,
+            count: mergedPieces.length,
           };
         }
 
@@ -587,16 +628,165 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isSyncingRef.current = false;
       }
     },
-    [] // Referência estável sem recriar função
+    []
   );
 
   const forceCloudUpload = useCallback(async () => {
     return syncWithServer(true, true);
   }, [syncWithServer]);
 
-  // Envio automático em segundo plano para o banco central quando o usuário adiciona/edita itens
+  // Recuperação Profunda de Joias (Cofre Local + Histórico + Vendas + Google Drive + Servidor)
+  const recoverLostPieces = useCallback(
+    async (
+      connectDriveIfNeeded: boolean = false
+    ): Promise<{
+      success: boolean;
+      message: string;
+      recoveredCount: number;
+      totalPieces: number;
+    }> => {
+      setSyncStatus('syncing');
+      try {
+        let deletedPieceIds: string[] = [];
+        try {
+          const storedDel = localStorage.getItem('fmp_deleted_piece_ids');
+          if (storedDel) {
+            deletedPieceIds = sanitizeDeletedPieceIds(JSON.parse(storedDel));
+            localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(deletedPieceIds));
+          }
+        } catch {}
+
+        // 1. Coleta todas as peças locais possíveis (memória, storage principal e cofre local)
+        let candidatePieces = mergePiecesSafely(piecesRef.current, [], deletedPieceIds);
+        try {
+          const pStr = localStorage.getItem(STORAGE_KEYS.PIECES);
+          if (pStr) {
+            const pArr = JSON.parse(pStr);
+            if (Array.isArray(pArr)) {
+              candidatePieces = mergePiecesSafely(candidatePieces, pArr, deletedPieceIds);
+            }
+          }
+          const vStr = localStorage.getItem(STORAGE_KEYS.PIECES_VAULT);
+          if (vStr) {
+            const vArr = JSON.parse(vStr);
+            if (Array.isArray(vArr)) {
+              candidatePieces = mergePiecesSafely(candidatePieces, vArr, deletedPieceIds);
+            }
+          }
+        } catch {}
+
+        // 2. Se Google Drive estiver conectado ou o usuário solicitou conexão, busca backup e fotos do Google Drive
+        let drivePhotos: any[] = [];
+        let driveDatabase: any = null;
+        if (connectDriveIfNeeded || isGoogleDriveConnected()) {
+          try {
+            const driveResult = await recoverFromGoogleDrive(connectDriveIfNeeded);
+            drivePhotos = driveResult.photos || [];
+            driveDatabase = driveResult.backupDatabase || null;
+          } catch (driveErr) {
+            console.warn('[Recovery] Aviso ao consultar Google Drive do usuário:', driveErr);
+          }
+        }
+
+        // 3. Chama o endpoint de recuperação profunda no servidor (que também varre a pasta pública do Drive, backups em disco e logs)
+        const res = await fetch('/api/database/recover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clientPieces: candidatePieces,
+            clientAuditLogs: auditLogsRef.current,
+            clientSales: salesRef.current,
+            clientReservations: reservationsRef.current,
+            clientCustomers: customersRef.current,
+            drivePhotos,
+            driveDatabase,
+            modifiedBy: currentUserRef.current ? currentUserRef.current.nome : 'Recuperação',
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error(`Servidor retornou HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        if (data && data.success && data.database) {
+          const db = data.database;
+          isApplyingServerUpdateRef.current = true;
+
+          const finalPieces = mergePiecesSafely(
+            Array.isArray(db.pieces) ? db.pieces : [],
+            candidatePieces,
+            deletedPieceIds
+          );
+
+          setPieces(finalPieces);
+          safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(finalPieces));
+          safeSetItem(STORAGE_KEYS.PIECES_VAULT, JSON.stringify(finalPieces));
+          setServerPiecesCount(finalPieces.length);
+
+          if (Array.isArray(db.customers) && db.customers.length > 0) {
+            setCustomers(db.customers);
+            safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(db.customers));
+          }
+          if (Array.isArray(db.sales) && db.sales.length > 0) {
+            setSales(db.sales);
+            safeSetItem(STORAGE_KEYS.SALES, JSON.stringify(db.sales));
+          }
+          if (Array.isArray(db.reservations) && db.reservations.length > 0) {
+            setReservations(db.reservations);
+            safeSetItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(db.reservations));
+          }
+          if (Array.isArray(db.auditLogs) && db.auditLogs.length > 0) {
+            setAuditLogs(db.auditLogs);
+            safeSetItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(db.auditLogs));
+          }
+
+          // Se encontrou peças e o Google Drive está conectado, já salva o backup atualizado na nuvem
+          if (finalPieces.length > 0 && isGoogleDriveConnected()) {
+            saveDatabaseBackupToGoogleDrive({
+              ...db,
+              pieces: finalPieces,
+              lastModified: new Date().toISOString(),
+            }).catch(() => {});
+          }
+
+          setSyncStatus('synced');
+          setTimeout(() => setSyncStatus('idle'), 2500);
+
+          return {
+            success: true,
+            message:
+              data.message ||
+              `Recuperação concluída: ${finalPieces.length} joia(s) ativa(s) no acervo.`,
+            recoveredCount: data.recoveredCount || 0,
+            totalPieces: finalPieces.length,
+          };
+        }
+
+        setSyncStatus('idle');
+        return {
+          success: false,
+          message: 'Não foi possível concluir a recuperação no servidor.',
+          recoveredCount: 0,
+          totalPieces: piecesRef.current.length,
+        };
+      } catch (err: any) {
+        console.error('[RecoverLostPieces] Erro:', err);
+        setSyncStatus('error');
+        setTimeout(() => setSyncStatus('idle'), 3000);
+        return {
+          success: false,
+          message: err?.message || 'Erro ao tentar recuperar joias.',
+          recoveredCount: 0,
+          totalPieces: piecesRef.current.length,
+        };
+      }
+    },
+    []
+  );
+
+  // Envio automático em segundo plano para o banco central e Google Drive quando o usuário adiciona/edita itens
   useEffect(() => {
-    // Apenas envia para o servidor se houver alteração genuína realizada pelo usuário local
     if (!hasLocalPendingChangesRef.current || isApplyingServerUpdateRef.current) {
       if (isApplyingServerUpdateRef.current) {
         isApplyingServerUpdateRef.current = false;
@@ -609,24 +799,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let deletedPieceIds: string[] = [];
       try {
         const stored = localStorage.getItem('fmp_deleted_piece_ids');
-        if (stored) deletedPieceIds = JSON.parse(stored);
+        if (stored) deletedPieceIds = sanitizeDeletedPieceIds(JSON.parse(stored));
       } catch {}
+
+      const payloadToSave = {
+        pieces: piecesRef.current,
+        categories: categoriesRef.current,
+        customers: customersRef.current,
+        sales: salesRef.current,
+        reservations: reservationsRef.current,
+        users: usersRef.current,
+        auditLogs: auditLogsRef.current.slice(0, 200),
+        storeSettings: storeSettingsRef.current,
+        deletedPieceIds,
+        modifiedBy: currentUserRef.current ? currentUserRef.current.nome : 'Administrador',
+      };
 
       fetch('/api/database/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pieces: piecesRef.current,
-          categories: categoriesRef.current,
-          customers: customersRef.current,
-          sales: salesRef.current,
-          reservations: reservationsRef.current,
-          users: usersRef.current,
-          auditLogs: auditLogsRef.current.slice(0, 50),
-          storeSettings: storeSettingsRef.current,
-          deletedPieceIds,
-          modifiedBy: currentUserRef.current ? currentUserRef.current.nome : 'Administrador',
-        }),
+        body: JSON.stringify(payloadToSave),
       })
         .then((res) => res.json())
         .then((res) => {
@@ -645,19 +837,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .catch((err) => {
           console.warn('[AutoSave] Aviso: alteração mantida localmente, aguardando servidor:', err);
         });
-    }, 2000);
+
+      // Salva backup automático na pasta do Google Drive se conectado
+      if (piecesRef.current.length > 0 && isGoogleDriveConnected()) {
+        saveDatabaseBackupToGoogleDrive({
+          ...payloadToSave,
+          lastModified: new Date().toISOString(),
+        }).catch(() => {});
+      }
+    }, 1500);
 
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
   }, [pieces, categories, customers, sales, reservations, users, auditLogs, storeSettings]);
 
-  // Sincronização inicial e verificação silenciosa periódica entre administradores
+  // Sincronização inicial e verificação periódica segura (NUNCA sobrescreve estoque local com array vazio!)
   useEffect(() => {
-    // Sincronização inicial silenciosa uma única vez ao carregar o app
-    syncWithServer(false, false);
+    const runInitialSyncAndRecovery = async () => {
+      const res = await syncWithServer(false, false);
+      if ((res.count === 0 || piecesRef.current.length === 0)) {
+        await recoverLostPieces(false);
+      }
+    };
+    runInitialSyncAndRecovery();
 
-    // Verificação periódica leve a cada 20 segundos
+    // Verificação periódica leve a cada 20 segundos usando syncWithServer aditivo
     const interval = setInterval(async () => {
       try {
         const res = await fetch('/api/health');
@@ -668,98 +873,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             serverLastModifiedRef.current &&
             data.lastModified !== serverLastModifiedRef.current
           ) {
-            // Houve alteração no servidor feita por outro administrador!
-            const dbRes = await fetch('/api/database');
-            if (dbRes.ok) {
-              const dbData = await dbRes.json();
-              if (dbData.success && dbData.database) {
-                const db = dbData.database;
-                let activeDelList: string[] = [];
-                try {
-                  const stored = localStorage.getItem('fmp_deleted_piece_ids');
-                  if (stored) activeDelList = JSON.parse(stored);
-                } catch {}
-                if (Array.isArray(db.deletedPieceIds)) {
-                  activeDelList = Array.from(new Set([...activeDelList, ...db.deletedPieceIds]));
-                  try {
-                    localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(activeDelList));
-                  } catch {}
-                }
-                const delSet = new Set(activeDelList);
-
-                isApplyingServerUpdateRef.current = true;
-
-                if (Array.isArray(db.pieces)) {
-                  const cleanPieces = db.pieces.filter(
-                    (p: any) =>
-                      !delSet.has(p.id) &&
-                      !delSet.has(p.codigoInterno) &&
-                      !p.id?.startsWith('seed_fmp_') &&
-                      !p.id?.startsWith('fmp_cat_')
-                  );
-                  if (JSON.stringify(piecesRef.current) !== JSON.stringify(cleanPieces)) {
-                    setPieces(cleanPieces);
-                    safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(cleanPieces));
-                    setServerPiecesCount(cleanPieces.length);
-                  }
-                }
-                if (Array.isArray(db.customers)) {
-                  const cleanCustomers = db.customers.filter(
-                    (c: any) =>
-                      !c.id?.startsWith('cli_00') &&
-                      !c.id?.startsWith('cli_01') &&
-                      !c.id?.startsWith('cli_02')
-                  );
-                  if (JSON.stringify(customersRef.current) !== JSON.stringify(cleanCustomers)) {
-                    setCustomers(cleanCustomers);
-                    safeSetItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(cleanCustomers));
-                  }
-                }
-                if (
-                  Array.isArray(db.sales) &&
-                  JSON.stringify(salesRef.current) !== JSON.stringify(db.sales)
-                ) {
-                  setSales(db.sales);
-                  safeSetItem(STORAGE_KEYS.SALES, JSON.stringify(db.sales));
-                }
-                if (
-                  Array.isArray(db.reservations) &&
-                  JSON.stringify(reservationsRef.current) !== JSON.stringify(db.reservations)
-                ) {
-                  setReservations(db.reservations);
-                  safeSetItem(STORAGE_KEYS.RESERVATIONS, JSON.stringify(db.reservations));
-                }
-                if (
-                  Array.isArray(db.categories) &&
-                  JSON.stringify(categoriesRef.current) !== JSON.stringify(db.categories)
-                ) {
-                  setCategories(db.categories);
-                  safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(db.categories));
-                }
-                if (
-                  Array.isArray(db.users) &&
-                  JSON.stringify(usersRef.current) !== JSON.stringify(db.users)
-                ) {
-                  setUsers(db.users);
-                  safeSetItem(STORAGE_KEYS.USERS, JSON.stringify(db.users));
-                }
-                if (Array.isArray(db.auditLogs)) {
-                  setAuditLogs(db.auditLogs);
-                  safeSetItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(db.auditLogs));
-                }
-                if (db.storeSettings) {
-                  setStoreSettings(db.storeSettings);
-                  safeSetItem(STORAGE_KEYS.SETTINGS, JSON.stringify(db.storeSettings));
-                }
-                serverLastModifiedRef.current = db.lastModified;
-                setLastSyncTime(
-                  new Date().toLocaleTimeString('pt-BR', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })
-                );
-              }
-            }
+            await syncWithServer(false, false);
           }
         }
       } catch {
@@ -784,7 +898,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('online', handleWindowFocus);
     };
-  }, [syncWithServer]);
+  }, [syncWithServer, recoverLostPieces]);
 
   // Auditoria Helper
   const addAuditLog = (
@@ -1240,12 +1354,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetId = pieceToDelete.id;
     const targetCode = pieceToDelete.codigoInterno;
 
-    // Remove do estoque local imediatamente
-    const updatedPieces = pieces.filter(
-      (p) => p.id !== targetId && p.codigoInterno !== targetCode
-    );
+    // Remove do estoque local e do cofre imediatamente
+    const updatedPieces = pieces.filter((p) => p.id !== targetId);
     setPieces(updatedPieces);
     safeSetItem(STORAGE_KEYS.PIECES, JSON.stringify(updatedPieces));
+    safeSetItem(STORAGE_KEYS.PIECES_VAULT, JSON.stringify(updatedPieces));
     markLocalChange();
 
     // Remove eventuais reservas ativas associadas à peça excluída
@@ -1253,13 +1366,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.filter((r) => r.pecaId !== targetId && r.pecaCodigo !== targetCode)
     );
 
-    // Registra tombstone no localStorage para evitar que seja ressuscitada em sincronizações
+    // Registra APENAS o ID único (peca_...) como tombstone, NUNCA o código FMP-xxxx
     let activeDelList: string[] = [];
     try {
       const stored = localStorage.getItem('fmp_deleted_piece_ids') || '[]';
-      activeDelList = JSON.parse(stored);
-      if (!activeDelList.includes(targetId)) activeDelList.push(targetId);
-      if (targetCode && !activeDelList.includes(targetCode)) activeDelList.push(targetCode);
+      activeDelList = sanitizeDeletedPieceIds(JSON.parse(stored));
+      if (targetId && !activeDelList.includes(targetId)) {
+        activeDelList.push(targetId);
+      }
       localStorage.setItem('fmp_deleted_piece_ids', JSON.stringify(activeDelList));
     } catch {
       // Fallback
@@ -2204,6 +2318,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         serverPiecesCount,
         syncWithServer,
         forceCloudUpload,
+        recoverLostPieces,
 
         // Auditoria de Consistência e Cargas
         runConsistencyCheck,

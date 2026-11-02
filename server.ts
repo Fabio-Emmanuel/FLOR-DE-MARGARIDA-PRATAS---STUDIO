@@ -3,6 +3,11 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import {
+  reconstructPiecesFromHistoryAndDrive,
+  mergePiecesSafely,
+  sanitizeDeletedPieceIds,
+} from './src/utils/pieceRecovery';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -197,11 +202,35 @@ function initDatabase() {
       parsed.customers = [];
     }
 
-    // Garante array de peças excluídas
-    parsed.deletedPieceIds = Array.isArray(parsed.deletedPieceIds) ? parsed.deletedPieceIds : [];
+    // Garante array de peças excluídas (somente IDs reais peca_..., nunca códigos FMP-xxxx)
+    parsed.deletedPieceIds = sanitizeDeletedPieceIds(parsed.deletedPieceIds);
     if (parsed.deletedPieceIds.length > 0 && Array.isArray(parsed.pieces)) {
       const deletedSet = new Set(parsed.deletedPieceIds);
-      parsed.pieces = parsed.pieces.filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno));
+      parsed.pieces = parsed.pieces.filter((p: any) => !deletedSet.has(p.id));
+    }
+
+    // Se o backup em disco tiver peças que sumiram do arquivo principal, mescla de forma segura
+    if (fs.existsSync(BACKUP_FILE)) {
+      try {
+        const backupRaw = fs.readFileSync(BACKUP_FILE, 'utf-8');
+        const backupParsed = JSON.parse(backupRaw);
+        if (Array.isArray(backupParsed.pieces) && backupParsed.pieces.length > 0) {
+          parsed.pieces = mergePiecesSafely(parsed.pieces, backupParsed.pieces, parsed.deletedPieceIds);
+        }
+      } catch {}
+    }
+
+    // Reconstrói automaticamente qualquer peça registrada nos logs de auditoria, vendas ou reservas
+    const rec = reconstructPiecesFromHistoryAndDrive({
+      existingPieces: parsed.pieces || [],
+      auditLogs: parsed.auditLogs || [],
+      sales: parsed.sales || [],
+      reservations: parsed.reservations || [],
+      deletedIds: parsed.deletedPieceIds || [],
+    });
+    if (rec.recoveredCount > 0) {
+      parsed.pieces = rec.pieces;
+      fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2), 'utf-8');
     }
 
     // Garante usuários
@@ -232,6 +261,53 @@ function initDatabase() {
   }
 }
 
+// Consulta a pasta pública do Google Drive (1FoZ4NdcjJEQKmJBQ6GG0-i9fH2AO-ZfO) para localizar
+// o arquivo de backup flordemargarida_database_cloud.json e fotos Flor_de_Margarida_*.jpg
+async function fetchPublicGoogleDriveFolderData(
+  folderId: string = '1FoZ4NdcjJEQKmJBQ6GG0-i9fH2AO-ZfO'
+): Promise<{
+  backupDatabase: any | null;
+  photos: { id: string; name: string; directUrl: string }[];
+}> {
+  const photos: { id: string; name: string; directUrl: string }[] = [];
+  let backupDatabase: any = null;
+
+  try {
+    const res = await fetch(`https://drive.google.com/drive/folders/${folderId}`);
+    if (!res.ok) return { backupDatabase: null, photos: [] };
+    const html = await res.text();
+
+    const re = /x22([a-zA-Z0-9_-]{25,45})\\x22,\\x5b\\x22[a-zA-Z0-9_-]+\\x22\\x5d,\\x22([^\\]+)\\x22/g;
+    let m: RegExpExecArray | null;
+    let backupFileId: string | null = null;
+
+    while ((m = re.exec(html)) !== null) {
+      const fileId = m[1];
+      const fileName = m[2];
+      if (fileName === 'flordemargarida_database_cloud.json') {
+        backupFileId = fileId;
+      } else if (/\.(jpg|jpeg|png|webp)$/i.test(fileName)) {
+        photos.push({
+          id: fileId,
+          name: fileName,
+          directUrl: `https://lh3.googleusercontent.com/d/${fileId}`,
+        });
+      }
+    }
+
+    if (backupFileId) {
+      const dlRes = await fetch(`https://drive.google.com/uc?export=download&id=${backupFileId}`);
+      if (dlRes.ok) {
+        backupDatabase = await dlRes.json();
+      }
+    }
+  } catch (err) {
+    console.warn('[Drive Recovery] Aviso ao consultar pasta pública do Google Drive:', err);
+  }
+
+  return { backupDatabase, photos };
+}
+
 // Salvar no disco de forma segura com cópia de segurança
 function saveDatabase(data: any): boolean {
   try {
@@ -246,10 +322,17 @@ function saveDatabase(data: any): boolean {
 
     const jsonStr = JSON.stringify(data, null, 2);
 
-    // Se arquivo atual existir, cria backup antes de sobrescrever
+    // Se arquivo atual existir e tiver peças, cria backup antes de sobrescrever
     if (fs.existsSync(DB_FILE)) {
       try {
-        fs.copyFileSync(DB_FILE, BACKUP_FILE);
+        const existingRaw = fs.readFileSync(DB_FILE, 'utf-8');
+        const existingParsed = JSON.parse(existingRaw);
+        if (
+          !fs.existsSync(BACKUP_FILE) ||
+          (Array.isArray(existingParsed.pieces) && existingParsed.pieces.length > 0)
+        ) {
+          fs.copyFileSync(DB_FILE, BACKUP_FILE);
+        }
       } catch {
         // Backup opcional
       }
@@ -268,6 +351,58 @@ async function startServer() {
 
   // Inicializa banco
   let database = initDatabase();
+
+  // Na inicialização do servidor (ex: após reinício do container), verifica a pasta do Google Drive
+  fetchPublicGoogleDriveFolderData()
+    .then(({ backupDatabase, photos }) => {
+      let changed = false;
+      if (backupDatabase && Array.isArray(backupDatabase.pieces) && backupDatabase.pieces.length > 0) {
+        const merged = mergePiecesSafely(database.pieces || [], backupDatabase.pieces, database.deletedPieceIds);
+        if (merged.length !== (database.pieces || []).length) {
+          database.pieces = merged;
+          changed = true;
+        }
+        if (Array.isArray(backupDatabase.customers) && backupDatabase.customers.length > (database.customers || []).length) {
+          database.customers = backupDatabase.customers;
+          changed = true;
+        }
+        if (Array.isArray(backupDatabase.sales) && backupDatabase.sales.length > (database.sales || []).length) {
+          database.sales = backupDatabase.sales;
+          changed = true;
+        }
+        if (Array.isArray(backupDatabase.reservations) && backupDatabase.reservations.length > (database.reservations || []).length) {
+          database.reservations = backupDatabase.reservations;
+          changed = true;
+        }
+        if (Array.isArray(backupDatabase.auditLogs) && backupDatabase.auditLogs.length > (database.auditLogs || []).length) {
+          database.auditLogs = backupDatabase.auditLogs;
+          changed = true;
+        }
+      }
+
+      if (photos.length > 0 || (database.auditLogs && database.auditLogs.length > 0)) {
+        const rec = reconstructPiecesFromHistoryAndDrive({
+          existingPieces: database.pieces || [],
+          auditLogs: database.auditLogs || [],
+          sales: database.sales || [],
+          reservations: database.reservations || [],
+          drivePhotos: photos,
+          deletedIds: database.deletedPieceIds || [],
+        });
+        if (rec.recoveredCount > 0) {
+          database.pieces = rec.pieces;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        database.lastModified = new Date().toISOString();
+        database.lastModifiedBy = 'Restauração Automática Google Drive';
+        saveDatabase(database);
+        console.log(`☁️ [Drive Auto-Restore] ${database.pieces.length} joia(s) restaurada(s) da nuvem!`);
+      }
+    })
+    .catch(() => {});
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -354,20 +489,16 @@ async function startServer() {
       const { codigoInterno, deletedBy } = req.body || {};
 
       database = initDatabase();
-      if (!Array.isArray(database.deletedPieceIds)) {
-        database.deletedPieceIds = [];
-      }
+      database.deletedPieceIds = sanitizeDeletedPieceIds(database.deletedPieceIds);
 
-      if (id && !database.deletedPieceIds.includes(id)) {
+      // Somente registra o ID único peca_... (NUNCA o codigoInterno FMP-xxxx para não bloquear futuros cadastros)
+      if (id && id.startsWith('peca_') && !database.deletedPieceIds.includes(id)) {
         database.deletedPieceIds.push(id);
-      }
-      if (codigoInterno && !database.deletedPieceIds.includes(codigoInterno)) {
-        database.deletedPieceIds.push(codigoInterno);
       }
 
       const beforeLen = database.pieces ? database.pieces.length : 0;
       database.pieces = (database.pieces || []).filter(
-        (p: any) => p.id !== id && p.codigoInterno !== id && p.codigoInterno !== codigoInterno
+        (p: any) => p.id !== id && (!codigoInterno || p.codigoInterno !== codigoInterno)
       );
 
       database.lastModified = new Date().toISOString();
@@ -392,7 +523,7 @@ async function startServer() {
     }
   });
 
-  // Salvar alterações completas no banco central
+  // Salvar alterações no banco central (com proteção de merge não-destrutivo)
   app.post('/api/database/save', (req, res) => {
     try {
       const {
@@ -410,41 +541,86 @@ async function startServer() {
 
       database = initDatabase();
 
-      if (!Array.isArray(database.deletedPieceIds)) {
-        database.deletedPieceIds = [];
-      }
-      if (Array.isArray(deletedPieceIds)) {
-        for (const did of deletedPieceIds) {
-          if (did && !database.deletedPieceIds.includes(did)) {
-            database.deletedPieceIds.push(did);
+      const mergedDeletedIds = sanitizeDeletedPieceIds([
+        ...(database.deletedPieceIds || []),
+        ...(Array.isArray(deletedPieceIds) ? deletedPieceIds : []),
+      ]);
+
+      // Se uma peça está ativa no cliente, garante que seu ID não está na lista de excluídos
+      const incomingRaw = Array.isArray(pieces) ? processPieceImages(pieces) : [];
+      const liveIds = new Set(incomingRaw.map((p: any) => p?.id).filter(Boolean));
+      database.deletedPieceIds = mergedDeletedIds.filter((did) => !liveIds.has(did));
+
+      // PROTEÇÃO CRÍTICA: Nunca apaga peças do servidor se um cliente com lista vazia/menor salvar!
+      // Faz união segura priorizando as edições mais recentes de incomingRaw.
+      const mergedPieces = mergePiecesSafely(
+        incomingRaw,
+        database.pieces || [],
+        database.deletedPieceIds
+      );
+
+      // Mescla logs de auditoria
+      const currentLogs = [...(database.auditLogs || [])];
+      if (Array.isArray(auditLogs)) {
+        for (const log of auditLogs) {
+          if (log && log.id && !currentLogs.some((l: any) => l.id === log.id)) {
+            currentLogs.unshift(log);
           }
         }
       }
 
-      // CORREÇÃO CRÍTICA: Se uma nova peça foi enviada pelo cliente,
-      // ela NUNCA deve ser bloqueada caso seu código estivesse anteriormente no deletedPieceIds!
-      if (Array.isArray(pieces)) {
-        const liveCodesAndIds = new Set(pieces.map((p: any) => p.codigoInterno).concat(pieces.map((p: any) => p.id)));
-        database.deletedPieceIds = database.deletedPieceIds.filter((did: string) => !liveCodesAndIds.has(did));
+      // Mescla clientes
+      const currentCustomers = [...(database.customers || [])];
+      if (Array.isArray(customers)) {
+        for (const cc of customers) {
+          if (!cc || !cc.id) continue;
+          if (cc.id.startsWith('cli_') && cc.id.length <= 8) continue;
+          const idx = currentCustomers.findIndex((sc: any) => sc.id === cc.id);
+          if (idx >= 0) {
+            currentCustomers[idx] = { ...currentCustomers[idx], ...cc };
+          } else {
+            currentCustomers.push(cc);
+          }
+        }
       }
 
-      const deletedSet = new Set(database.deletedPieceIds);
-      let incomingPieces = Array.isArray(pieces) ? pieces : database.pieces || [];
+      // Mescla vendas
+      const currentSales = [...(database.sales || [])];
+      if (Array.isArray(sales)) {
+        for (const cs of sales) {
+          if (!cs || !cs.id) continue;
+          const idx = currentSales.findIndex((ss: any) => ss.id === cs.id);
+          if (idx >= 0) {
+            currentSales[idx] = { ...currentSales[idx], ...cs };
+          } else {
+            currentSales.push(cs);
+          }
+        }
+      }
 
-      // Converte fotos base64 para arquivos em disco
-      incomingPieces = processPieceImages(incomingPieces);
-
-      const cleanPieces = incomingPieces.filter((p: any) => !deletedSet.has(p.id) && !deletedSet.has(p.codigoInterno));
+      // Mescla reservas
+      const currentReservations = [...(database.reservations || [])];
+      if (Array.isArray(reservations)) {
+        for (const cr of reservations) {
+          if (!cr || !cr.id) continue;
+          const idx = currentReservations.findIndex((sr: any) => sr.id === cr.id);
+          if (idx >= 0) {
+            currentReservations[idx] = { ...currentReservations[idx], ...cr };
+          } else {
+            currentReservations.push(cr);
+          }
+        }
+      }
 
       database = {
         ...database,
-        pieces: cleanPieces,
-        categories: Array.isArray(categories) ? categories : database.categories,
-        customers: Array.isArray(customers) ? customers : database.customers,
-        sales: Array.isArray(sales) ? sales : database.sales,
-        reservations: Array.isArray(reservations) ? reservations : database.reservations,
-        users: Array.isArray(users) ? users : database.users,
-        auditLogs: Array.isArray(auditLogs) ? auditLogs : database.auditLogs,
+        pieces: mergedPieces,
+        categories: Array.isArray(categories) && categories.length > 0 ? categories : database.categories,
+        customers: currentCustomers,
+        sales: currentSales,
+        reservations: currentReservations,
+        users: Array.isArray(users) && users.length > 0 ? users : database.users,
+        auditLogs: currentLogs.slice(0, 150),
         storeSettings: storeSettings || database.storeSettings,
         deletedPieceIds: database.deletedPieceIds,
         lastModified: new Date().toISOString(),
@@ -465,6 +641,7 @@ async function startServer() {
         customersCount: database.customers.length,
         version: database.version,
         deletedPieceIds: database.deletedPieceIds,
+        database,
       });
     } catch (err: any) {
       console.error('Erro em /api/database/save:', err);
@@ -472,7 +649,7 @@ async function startServer() {
     }
   });
 
-  // Sincronização inteligente bidirecional:
+  // Sincronização inteligente bidirecional (100% aditiva e à prova de perda de dados):
   app.post('/api/database/sync', (req, res) => {
     try {
       const {
@@ -489,98 +666,22 @@ async function startServer() {
 
       database = initDatabase();
 
-      if (!Array.isArray(database.deletedPieceIds)) {
-        database.deletedPieceIds = [];
-      }
-      if (Array.isArray(deletedPieceIds)) {
-        for (const did of deletedPieceIds) {
-          if (did && !database.deletedPieceIds.includes(did)) {
-            database.deletedPieceIds.push(did);
-          }
-        }
-      }
+      const mergedDeletedIds = sanitizeDeletedPieceIds([
+        ...(database.deletedPieceIds || []),
+        ...(Array.isArray(deletedPieceIds) ? deletedPieceIds : []),
+      ]);
 
-      // CORREÇÃO CRÍTICA: Se o cliente traz peças genuínas, remove da lista de exclusões
-      if (Array.isArray(clientPieces) && clientPieces.length > 0) {
-        const liveCodesAndIds = new Set(
-          clientPieces.map((p: any) => p.codigoInterno).concat(clientPieces.map((p: any) => p.id))
-        );
-        database.deletedPieceIds = database.deletedPieceIds.filter((did: string) => !liveCodesAndIds.has(did));
-      }
+      const incomingClientPieces = Array.isArray(clientPieces) ? processPieceImages(clientPieces) : [];
+      const liveIds = new Set(incomingClientPieces.map((p: any) => p?.id).filter(Boolean));
+      database.deletedPieceIds = mergedDeletedIds.filter((did) => !liveIds.has(did));
 
-      const deletedSet = new Set(database.deletedPieceIds);
-      let hasChanges = false;
-
-      const initialServerPieces = database.pieces || [];
-      let currentPieces = initialServerPieces.filter(
-        (sp: any) => !deletedSet.has(sp.id) && !deletedSet.has(sp.codigoInterno)
-      );
-      if (currentPieces.length !== initialServerPieces.length) {
-        hasChanges = true;
-      }
-
-      // Filtra e descarta qualquer peça fake legada
-      currentPieces = currentPieces.filter(
-        (sp: any) => sp && sp.id && !sp.id.startsWith('seed_fmp_') && !sp.id.startsWith('fmp_cat_')
-      );
-
-      // Mescla peças locais do cliente que não existiam no servidor e NÃO foram excluídas
-      if (Array.isArray(clientPieces) && clientPieces.length > 0) {
-        for (const cp of clientPieces) {
-          if (!cp || !cp.id) continue;
-          // Ignora qualquer resíduo de peça fake do catálogo de exemplo
-          if (cp.id.startsWith('seed_fmp_') || cp.id.startsWith('fmp_cat_')) {
-            continue;
-          }
-          if (deletedSet.has(cp.id) || (cp.codigoInterno && deletedSet.has(cp.codigoInterno))) {
-            continue;
-          }
-          const exists = currentPieces.some(
-            (sp: any) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
-          );
-
-          if (!exists) {
-            currentPieces.push(cp);
-            hasChanges = true;
-          } else {
-            const idx = currentPieces.findIndex(
-              (sp: any) => sp.id === cp.id || (sp.codigoInterno && sp.codigoInterno === cp.codigoInterno)
-            );
-            if (idx >= 0) {
-              const sp = currentPieces[idx];
-              if (
-                sp.quantidade !== cp.quantidade ||
-                sp.precoVenda !== cp.precoVenda ||
-                sp.status !== cp.status ||
-                sp.fotoPrincipal !== cp.fotoPrincipal
-              ) {
-                currentPieces[idx] = { ...sp, ...cp };
-                hasChanges = true;
-              }
-            }
-          }
-        }
-      }
-
-      // Processa imagens de peças
-      currentPieces = processPieceImages(currentPieces);
-
-      // Mescla clientes (excluindo contatos fake cli_001..cli_025)
-      let currentCustomers = (database.customers || []).filter(
-        (c: any) => c && c.id && (!c.id.startsWith('cli_') || c.id.length > 8)
-      );
-      if (Array.isArray(clientCustomers) && clientCustomers.length > 0) {
-        for (const cc of clientCustomers) {
-          if (!cc || !cc.id) continue;
-          if (cc.id.startsWith('cli_') && cc.id.length <= 8) {
-            continue;
-          }
-          const exists = currentCustomers.some(
-            (sc: any) => sc.id === cc.id || (sc.telefone && sc.telefone === cc.telefone)
-          );
-          if (!exists) {
-            currentCustomers.push(cc);
-            hasChanges = true;
+      // Mescla logs de auditoria primeiro para permitir reconstrução automática de peças
+      const currentLogs = [...(database.auditLogs || [])];
+      if (Array.isArray(clientAuditLogs) && clientAuditLogs.length > 0) {
+        for (const log of clientAuditLogs) {
+          if (!log || !log.id) continue;
+          if (!currentLogs.some((l: any) => l.id === log.id)) {
+            currentLogs.unshift(log);
           }
         }
       }
@@ -589,13 +690,64 @@ async function startServer() {
       const currentSales = [...(database.sales || [])];
       if (Array.isArray(clientSales) && clientSales.length > 0) {
         for (const cs of clientSales) {
-          if (!cs) continue;
-          const exists = currentSales.some(
+          if (!cs || !cs.id) continue;
+          const idx = currentSales.findIndex(
             (ss: any) => ss.id === cs.id || (ss.numeroVenda && ss.numeroVenda === cs.numeroVenda)
           );
-          if (!exists) {
+          if (idx >= 0) {
+            currentSales[idx] = { ...currentSales[idx], ...cs };
+          } else {
             currentSales.push(cs);
-            hasChanges = true;
+          }
+        }
+      }
+
+      // Mescla reservas
+      const currentReservations = [...(database.reservations || [])];
+      if (Array.isArray(clientReservations) && clientReservations.length > 0) {
+        for (const cr of clientReservations) {
+          if (!cr || !cr.id) continue;
+          const idx = currentReservations.findIndex((sr: any) => sr.id === cr.id);
+          if (idx >= 0) {
+            currentReservations[idx] = { ...currentReservations[idx], ...cr };
+          } else {
+            currentReservations.push(cr);
+          }
+        }
+      }
+
+      // Mescla peças do cliente com as do servidor
+      let currentPieces = mergePiecesSafely(
+        incomingClientPieces,
+        database.pieces || [],
+        database.deletedPieceIds
+      );
+
+      // Reconstrói automaticamente peças que estejam nos logs, vendas ou reservas mas ausentes no estoque
+      const rec = reconstructPiecesFromHistoryAndDrive({
+        existingPieces: currentPieces,
+        auditLogs: currentLogs,
+        sales: currentSales,
+        reservations: currentReservations,
+        deletedIds: database.deletedPieceIds,
+      });
+      currentPieces = rec.pieces;
+
+      // Mescla clientes (excluindo contatos fake cli_001..cli_025)
+      const currentCustomers = [...(database.customers || [])].filter(
+        (c: any) => c && c.id && (!c.id.startsWith('cli_') || c.id.length > 8)
+      );
+      if (Array.isArray(clientCustomers) && clientCustomers.length > 0) {
+        for (const cc of clientCustomers) {
+          if (!cc || !cc.id) continue;
+          if (cc.id.startsWith('cli_') && cc.id.length <= 8) continue;
+          const idx = currentCustomers.findIndex(
+            (sc: any) => sc.id === cc.id || (sc.telefone && sc.telefone !== '-' && sc.telefone === cc.telefone)
+          );
+          if (idx >= 0) {
+            currentCustomers[idx] = { ...currentCustomers[idx], ...cc };
+          } else {
+            currentCustomers.push(cc);
           }
         }
       }
@@ -604,21 +756,13 @@ async function startServer() {
       const currentCategories = Array.from(
         new Set([...(database.categories || INITIAL_CATEGORIES), ...(clientCategories || [])])
       );
-      if (currentCategories.length !== (database.categories || []).length) {
-        hasChanges = true;
-      }
 
-      // Logs de auditoria
-      const currentLogs = [...(database.auditLogs || [])];
-      if (Array.isArray(clientAuditLogs) && clientAuditLogs.length > 0) {
-        for (const log of clientAuditLogs) {
-          if (!log) continue;
-          if (!currentLogs.some((l: any) => l.id === log.id)) {
-            currentLogs.unshift(log);
-            hasChanges = true;
-          }
-        }
-      }
+      const hasChanges =
+        JSON.stringify(currentPieces) !== JSON.stringify(database.pieces || []) ||
+        JSON.stringify(currentCustomers) !== JSON.stringify(database.customers || []) ||
+        JSON.stringify(currentSales) !== JSON.stringify(database.sales || []) ||
+        JSON.stringify(currentReservations) !== JSON.stringify(database.reservations || []) ||
+        currentLogs.length !== (database.auditLogs || []).length;
 
       if (hasChanges) {
         database = {
@@ -626,8 +770,9 @@ async function startServer() {
           pieces: currentPieces,
           customers: currentCustomers,
           sales: currentSales,
+          reservations: currentReservations,
           categories: currentCategories,
-          auditLogs: currentLogs.slice(0, 100),
+          auditLogs: currentLogs.slice(0, 150),
           storeSettings: clientStoreSettings || database.storeSettings,
           deletedPieceIds: database.deletedPieceIds,
           lastModified: new Date().toISOString(),
@@ -640,7 +785,7 @@ async function startServer() {
       res.json({
         success: true,
         message: hasChanges
-          ? 'Novas joias e cadastros replicados para todos os administradores!'
+          ? `Sincronização concluída! ${currentPieces.length} joia(s) preservada(s) no estoque.`
           : 'Banco de dados sincronizado e atualizado.',
         database,
         hasChanges,
@@ -649,6 +794,116 @@ async function startServer() {
     } catch (err: any) {
       console.error('Erro em /api/database/sync:', err);
       res.status(500).json({ success: false, message: err.message || 'Erro ao sincronizar.' });
+    }
+  });
+
+  // Endpoint dedicado de Recuperação Profunda de Joias (Cofre Local + Logs + Vendas + Google Drive)
+  app.post('/api/database/recover', async (req, res) => {
+    try {
+      const {
+        clientPieces = [],
+        clientAuditLogs = [],
+        clientSales = [],
+        clientReservations = [],
+        clientCustomers = [],
+        clientDrivePhotos = [],
+        clientBackupDatabase = null,
+      } = req.body || {};
+
+      database = initDatabase();
+      // Ao recuperar joias desaparecidas, limpamos bloqueios acidentais de exclusão
+      database.deletedPieceIds = [];
+
+      // 1. Consulta também a pasta pública do Google Drive diretamente pelo servidor
+      const publicDrive = await fetchPublicGoogleDriveFolderData();
+      const allDrivePhotos = [
+        ...(Array.isArray(clientDrivePhotos) ? clientDrivePhotos : []),
+        ...publicDrive.photos,
+      ];
+
+      // 2. Mescla possíveis backups do Google Drive (do cliente ou da pasta pública)
+      let poolPieces = mergePiecesSafely(clientPieces, database.pieces || [], []);
+      if (clientBackupDatabase && Array.isArray(clientBackupDatabase.pieces)) {
+        poolPieces = mergePiecesSafely(poolPieces, clientBackupDatabase.pieces, []);
+      }
+      if (publicDrive.backupDatabase && Array.isArray(publicDrive.backupDatabase.pieces)) {
+        poolPieces = mergePiecesSafely(poolPieces, publicDrive.backupDatabase.pieces, []);
+      }
+
+      // 3. Mescla todos os logs de auditoria, vendas e reservas
+      const allLogs = [
+        ...(Array.isArray(clientAuditLogs) ? clientAuditLogs : []),
+        ...(database.auditLogs || []),
+        ...(clientBackupDatabase?.auditLogs || []),
+        ...(publicDrive.backupDatabase?.auditLogs || []),
+      ];
+      const uniqueLogs = Array.from(new Map(allLogs.filter(Boolean).map((l: any) => [l.id, l])).values());
+
+      const allSales = [
+        ...(Array.isArray(clientSales) ? clientSales : []),
+        ...(database.sales || []),
+        ...(clientBackupDatabase?.sales || []),
+        ...(publicDrive.backupDatabase?.sales || []),
+      ];
+      const uniqueSales = Array.from(new Map(allSales.filter(Boolean).map((s: any) => [s.id, s])).values());
+
+      const allReservations = [
+        ...(Array.isArray(clientReservations) ? clientReservations : []),
+        ...(database.reservations || []),
+        ...(clientBackupDatabase?.reservations || []),
+        ...(publicDrive.backupDatabase?.reservations || []),
+      ];
+      const uniqueReservations = Array.from(
+        new Map(allReservations.filter(Boolean).map((r: any) => [r.id, r])).values()
+      );
+
+      const allCustomers = [
+        ...(Array.isArray(clientCustomers) ? clientCustomers : []),
+        ...(database.customers || []),
+        ...(clientBackupDatabase?.customers || []),
+        ...(publicDrive.backupDatabase?.customers || []),
+      ].filter((c: any) => c && c.id && (!c.id.startsWith('cli_') || c.id.length > 8));
+      const uniqueCustomers = Array.from(new Map(allCustomers.map((c: any) => [c.id, c])).values());
+
+      // 4. Reconstrói todas as peças a partir dos logs, vendas, reservas e fotos do Google Drive
+      const reconstructed = reconstructPiecesFromHistoryAndDrive({
+        existingPieces: poolPieces,
+        auditLogs: uniqueLogs,
+        sales: uniqueSales,
+        reservations: uniqueReservations,
+        drivePhotos: allDrivePhotos,
+        deletedIds: [],
+      });
+
+      database = {
+        ...database,
+        pieces: processPieceImages(reconstructed.pieces),
+        customers: uniqueCustomers,
+        sales: uniqueSales,
+        reservations: uniqueReservations,
+        auditLogs: uniqueLogs.slice(0, 150),
+        deletedPieceIds: [],
+        lastModified: new Date().toISOString(),
+        lastModifiedBy: 'Recuperação Completa do Banco & Google Drive',
+        version: (database.version || 2) + 1,
+      };
+
+      saveDatabase(database);
+
+      res.json({
+        success: true,
+        totalPieces: database.pieces.length,
+        recoveredCount: reconstructed.recoveredCount,
+        drivePhotosFound: allDrivePhotos.length,
+        database,
+        message:
+          database.pieces.length > 0
+            ? `Recuperação concluída! ${database.pieces.length} joia(s) restaurada(s) no estoque.`
+            : 'Verificação concluída. Conecte a conta Google Drive que cadastrou as fotos ou abra o segundo celular para sincronizar.',
+      });
+    } catch (err: any) {
+      console.error('Erro em /api/database/recover:', err);
+      res.status(500).json({ success: false, message: err.message || 'Erro ao executar recuperação.' });
     }
   });
 
